@@ -30,7 +30,7 @@ DirSizer is six separate executables, all built from the same underlying code:
 
 | Tool | What it is for | Notes |
 | --- | --- | --- |
-| `dirsizer.exe` | **Normal use.** Automatically picks the best available strategy for the path | No options name an implementation. See [dirsizer.exe (the unified entry point)](#dirsizerexe-the-unified-entry-point) below and [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md). |
+| `dirsizer.exe` | **Normal use.** Automatically picks the best available strategy for the path | Use `--mft` to require raw NTFS scanning. See [dirsizer.exe (the unified entry point)](#dirsizerexe-the-unified-entry-point) below and [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md). |
 | `dirsizer-fs.exe` | Folder-size scan of **any** filesystem, without elevation | Reads directory listings with `FindFirstFileExW` on several threads and never opens individual files. Slower than `dirsizer-mft` on NTFS, and its totals differ from the NTFS tools by design; see [dirsizer-fs.exe](#dirsizer-fsexe-any-filesystem-no-elevation) below and [docs/design_fs.md](docs/design_fs.md). |
 | `dirsizer-mft.exe` | Fast folder-size scan | **Experimental.** Reads the raw `$MFT` in large blocks. About 1.4x faster than `dirsizer-fsctl` in measurements. Renamed from `dirsizer-bulk.exe`; same implementation. |
 | `dirsizer-fsctl.exe` | The same folder-size scan through `FSCTL_GET_NTFS_FILE_RECORD` | The reference implementation. Use it to cross-check `dirsizer-mft`, to benchmark, or when you want the conservative method. |
@@ -39,8 +39,7 @@ DirSizer is six separate executables, all built from the same underlying code:
 
 `dirsizer-mft` and `dirsizer-fsctl` take the same options and print the same results; you choose the one you
 want, and neither ever falls back to the other. `dirsizer-fs.exe` has its own options (`--workers`,
-`--strict`, `--enumerator`). `dirsizer.exe` has a smaller option set than any of them (no option names an
-implementation). Run any tool with `--help` (`dirsizer-inspect --help` is the most detailed).
+`--strict`, `--enumerator`). Run any tool with `--help` (`dirsizer-inspect --help` is the most detailed).
 
 ### Elevation
 
@@ -156,7 +155,7 @@ release.
 
 ## Usage
 
-For normal use, just run `dirsizer.exe`; it needs no elevation and no option names an implementation:
+For normal use, just run `dirsizer.exe`; automatic mode works without elevation:
 
 ```powershell
 .\dirsizer.exe C:\Users
@@ -205,10 +204,11 @@ order is a documented, currently unmeasured preference (MFT and FSCTL are expect
 walk on a large NTFS tree, having never been benchmarked against each other), not a guarantee; see the
 design spec's "Selection policy is a prior, not a measurement".
 
-Options: `--top=N`, `--files`, `--dirs`, `--json`, `--strict`, `--benchmark`, `--workers N` (only meaningful
-when the filesystem strategy runs), `--self-test`, `-h` -- deliberately smaller than any dedicated tool's own
-option set, since none of them name an implementation. To force one specific method, use `dirsizer-fs.exe`,
-`dirsizer-mft.exe` or `dirsizer-fsctl.exe` directly. `--json` reports `statistics.performance.strategy`
+By default the summary reports logical bytes and file count. Add `--dirs` or `--files` for the corresponding top-N rankings (both may be combined). JSON keeps unrequested ranking arrays empty.
+Use `--filter "*.dll"` for filenames and `--path-filter "src/**"` for paths relative to the scan root. Both patterns must match when combined. Matching ignores case, accepts either path separator, and uses `*` and `?` within a component. A whole `**` component spans any depth. Filters apply before counts, sizes and rankings. NTFS readers use the selected hard-link name.
+Use `--mft` to require a raw scan of an accessible NTFS drive root from an elevated terminal. Failure exits with code 1. Other options include `--top=N`, `--strict`, `--benchmark`, `--workers N` (filesystem only), and `--self-test`.
+
+`--json` reports `statistics.performance.strategy`
 (`"mft"`, `"fsctl"` or `"filesystem"`) and, if a fallback between strategies happened,
 `strategy_fallback`/`strategy_fallback_reason`. Exit codes: 0 result written; 1 error; 3 with `--strict`,
 part of the scan could not be completed.

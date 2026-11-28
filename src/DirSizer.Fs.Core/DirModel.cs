@@ -6,6 +6,7 @@ sealed class DirNode(int id, int parentId, string name)
     public int Id { get; } = id;                 // dense, 0 is the root
     public int ParentId { get; } = parentId;     // -1 for the root; for every other node ParentId < Id
     public string Name { get; } = name;          // the root: the root path as displayed
+    public int[]? FilterState;
     public long OwnFileSize;                     // files directly in this directory; written by the one worker that enumerates it
     public long Total;                           // OwnFileSize plus everything below; filled by DirTable.Aggregate
 }

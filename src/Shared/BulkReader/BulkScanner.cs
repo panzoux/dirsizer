@@ -4,7 +4,7 @@ using System.Diagnostics;
 // `--reader=bulk` and by the DirSizer.Bulk test harness.
 
 // Test-only members (NoRetry, TestDelayAfterScanMs) exist so the live-instability path can be exercised on a real volume.
-readonly record struct BulkScanSettings(string Volume, bool Diagnose = false, bool NoRetry = false, int TestDelayAfterScanMs = 0, IScanProgress? Progress = null);
+readonly record struct BulkScanSettings(string Volume, bool Diagnose = false, bool NoRetry = false, int TestDelayAfterScanMs = 0, IScanProgress? Progress = null, UnifiedScanOptions? Selection = null);
 
 // LayoutChange.None means the MFT layout was unchanged during the final attempt. Attempts is 1, or 2 after one rescan.
 sealed record BulkScanOutcome(LayoutChange Change, int Attempts, TimeSpan DiscardedTime, PipelineResult Pipeline)
@@ -65,7 +65,9 @@ static class BulkScanner
         settings.Progress?.Message("Calculating folder sizes...");   // about a second on a large volume, and otherwise silent
         var relationshipTimer = Stopwatch.StartNew();
         var relationships = RelationshipResolver.Resolve(records);
-        SizeAggregator.AddFileSizesToParents(records);
+        var selection = settings.Selection is { } query ? new NtfsSelection(query) : null;
+        if (selection is null) SizeAggregator.AddFileSizesToParents(records);
+        else selection.AddFileSizes(records);
         relationshipTimer.Stop();
 
         var aggregationTimer = Stopwatch.StartNew();
@@ -73,7 +75,7 @@ static class BulkScanner
         aggregationTimer.Stop();
 
         var finalizeTimer = Stopwatch.StartNew();
-        var candidates = ResultSelector.Collect(records);
+        var candidates = selection?.Finish(records) ?? ResultSelector.Collect(records);
         finalizeTimer.Stop();
         totalTimer.Stop();
 

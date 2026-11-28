@@ -19,7 +19,7 @@ sealed class MftStrategy : IScanStrategy
             throw new StrategyUnavailableException("mft", cause);
         }
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var result = BulkIntegration.Run(Options.From(drive, options.Top, options.Files, options.Dirs));
+        var result = BulkIntegration.Run(Options.From(drive, options));
         return ScanResultAdapter.Adapt(result, "mft", options.Top, started.Elapsed.TotalMilliseconds);
     }
 }

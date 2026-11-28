@@ -13,16 +13,8 @@ static class ScanResultAdapter
             Items(result, result.RootChildren, record => record.IsDirectory ? record.Size : record.LogicalSize),
             Items(result, result.Directories, record => record.Size),
             Items(result, result.Files, record => record.LogicalSize),
-            result.Scanned, result.Skipped, CountFiles(result), [],
+            result.DirectoryCount, result.Skipped, result.FileCount, [],
             strategy, null, null, totalMs);
-    }
-
-    static long CountFiles(ScanResult result)
-    {
-        long count = 0;
-        foreach (var record in result.Records.Values)
-            if (!record.IsDirectory) count++;
-        return count;
     }
 
     static UnifiedItem[] Items(ScanResult result, FileRecord[] records, Func<FileRecord, long> size)

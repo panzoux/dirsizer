@@ -10,6 +10,7 @@ using Microsoft.Win32.SafeHandles;
 
 sealed class Options
 {
+    public UnifiedScanOptions? Selection { get; private set; }
     public string Volume { get; private set; } = "";
     public int Top { get; private set; } = 25;
     public bool Files { get; private set; }
@@ -46,8 +47,8 @@ sealed class Options
 
     // For a caller that already has validated values, not raw argv (the unified dirsizer.exe's MftStrategy /
     // FsctlStrategy). Does not go through Parse's validation -- the caller is responsible for a sane volume string.
-    public static Options From(string volume, int top, bool files, bool dirs) =>
-        new() { Volume = volume, Top = top, Files = files, Dirs = dirs };
+    public static Options From(string volume, UnifiedScanOptions options) =>
+        new() { Volume = volume, Top = options.Top, Files = options.Files, Dirs = options.Dirs, Selection = options };
 
 
     // The options are the same for both usage-scan tools; each tool supplies its own name and notes.
@@ -78,7 +79,7 @@ sealed class Options
             """);
     }
 }
-sealed record ScanResult(string Volume, Dictionary<ulong, FileRecord> Records, FileRecord[] Directories, FileRecord[] Files, FileRecord Root, FileRecord[] RootChildren, UnresolvedRecord[] UnresolvedRecords, int Scanned, int Skipped, ScanMetrics Metrics, int ExitCode = 0, string Reader = "fsctl", IScanDetails? Details = null);
+sealed record ScanResult(string Volume, Dictionary<ulong, FileRecord> Records, FileRecord[] Directories, FileRecord[] Files, FileRecord Root, FileRecord[] RootChildren, UnresolvedRecord[] UnresolvedRecords, int Scanned, int Skipped, ScanMetrics Metrics, int ExitCode = 0, string Reader = "fsctl", IScanDetails? Details = null, long DirectoryCount = 0, long FileCount = 0);
 
 // Reader-specific extras that the shared output code prints without knowing which reader produced them.
 interface IScanDetails

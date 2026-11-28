@@ -20,14 +20,14 @@ DirSizer は、同じ実装から構築された 6 つの独立した実行フ�
 
 | ツール | 用途 | 備考 |
 | --- | --- | --- |
-| `dirsizer.exe` | **通常はこちらを使用。** パスに最適な方式を自動選択 | オプションに実装方式を指定するものはありません。下の「dirsizer.exe（統合エントリポイント）」と [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）を参照してください。 |
+| `dirsizer.exe` | **通常はこちらを使用。** パスに最適な方式を自動選択 | `--mft` で MFT を必須にできます。下の「dirsizer.exe（統合エントリポイント）」と [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）を参照してください。 |
 | `dirsizer-fs.exe` | **任意の**ファイルシステムのフォルダーサイズスキャン（管理者権限不要） | `FindFirstFileExW` で複数スレッドを使ってディレクトリ一覧を読み取り、個々のファイルは開きません。NTFS では `dirsizer-mft` より遅く、合計値も NTFS 向けツールとは仕様上異なります。下の「dirsizer-fs.exe」節と [docs/design_fs.md](docs/design_fs.md)（英語）を参照してください。 |
 | `dirsizer-mft.exe` | 高速フォルダーサイズスキャン | **【実験的機能】** `$MFT` を大容量ブロック単位で直接読み込みます。検証環境では `dirsizer-fsctl` より約 1.4 倍高速に動作しました。`dirsizer-bulk.exe` から改称（実装は同一）。 |
 | `dirsizer-fsctl.exe` | 同上のフォルダーサイズスキャン | `FSCTL_GET_NTFS_FILE_RECORD` を使用するリファレンス実装です。`dirsizer-mft` の動作検証、ベンチマーク、または安全性を重視する環境で使用します。 |
 | `dirsizer-inspect.exe` | NTFS `$MFT` 内部構造の解析 | 開発・調査用ツール。単一レコードの属性解析、`$MFT` エクステント、スロット数の確認、Raw 読み込みと FSCTL の比較などを行います（サイズ集計機能はありません）。 |
 | `dirsizer-index.exe` | **【実験的機能】** ボリュームごとに保存したインデックスによる繰り返し分析 | 初回は `$MFT` 全体をスキャンし、以降は USN ジャーナルに記録されたレコードだけを読み直します。ドライブ上の任意のディレクトリを指定できます。`--changes` で前回の実行から縮小・増加したディレクトリを一覧表示します。[docs/design_index.md](docs/design_index.md)（英語）を参照してください。 |
 
-`dirsizer-mft` と `dirsizer-fsctl` は同じコマンドラインオプションを受け付け、同一の結果を出力します。`dirsizer-fs.exe` は独自のオプション（`--workers`、`--strict`、`--enumerator`）を持ちます。`dirsizer.exe` はどのツールよりも小さいオプション集合です（実装方式を指定するオプションはありません）。詳細なオプションは各コマンドの `--help` で確認できます（`dirsizer-inspect --help` が最も詳細です）。
+`dirsizer-mft` と `dirsizer-fsctl` は同じコマンドラインオプションを受け付け、同一の結果を出力します。`dirsizer-fs.exe` は独自のオプション（`--workers`、`--strict`、`--enumerator`）を持ちます。詳細なオプションは各コマンドの `--help` で確認できます（`dirsizer-inspect --help` が最も詳細です）。
 
 ### 管理者権限（昇格）について
 
@@ -147,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 ## 使い方
 
-通常は `dirsizer.exe` を実行するだけです。管理者権限は不要で、オプションに実装方式を指定するものはありません:
+通常は `dirsizer.exe` を実行するだけです。自動選択では管理者権限は不要です。
 
 ```powershell
 .\dirsizer.exe C:\Users
@@ -185,7 +185,11 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 選択方針: NTFS のドライブルートで管理者トークンが利用可能な場合（昇格済みのコンソール）は `$MFT` を直接読み（`strategy=mft`、最速）、それが使えず `FSCTL_GET_NTFS_FILE_RECORD` は使える場合はそちらを使い（`strategy=fsctl`）、それ以外（非昇格コンソール、非 NTFS のファイルシステム、ドライブルート以外のパス。後者 2 つの方式は常にボリューム全体を読むため）はディレクトリ走査を行います（`strategy=filesystem`、`dirsizer-fs.exe` と同一）。この順序は現時点では未計測の既定方針であり（MFT と FSCTL は大きな NTFS ツリーでディレクトリ走査より速いと予想されますが、両者を直接比較した実測はまだありません）、保証ではありません。詳細は設計仕様の "Selection policy is a prior, not a measurement" を参照してください。
 
-オプション: `--top=N`、`--files`、`--dirs`、`--json`、`--strict`、`--benchmark`、`--workers N`（ファイルシステム方式のときのみ意味を持ちます）、`--self-test`、`-h` — どのオプションも実装方式を指定しないため、専用ツールのオプション集合より意図的に小さくなっています。特定の方式を使いたい場合は `dirsizer-fs.exe`、`dirsizer-mft.exe`、`dirsizer-fsctl.exe` を直接使ってください。`--json` は `statistics.performance.strategy`（`"mft"`、`"fsctl"`、`"filesystem"` のいずれか）と、方式間のフォールバックが発生した場合は `strategy_fallback`/`strategy_fallback_reason` を報告します。終了コード: 0 = 結果を出力、1 = エラー、3 = `--strict` 指定時にスキャンの一部が完了できなかった。
+既定では件数と論理バイト数を含むサマリーを表示します。`--dirs` と `--files` はそれぞれの上位表を有効にし、併用できます。JSON では未指定の順位表は空配列です。
+`--filter "*.dll"` はファイル名、`--path-filter "src/**"` は走査ルートからの相対パスに照合します。併用時は両方に一致するファイルを件数・容量・順位に反映します。大文字小文字は区別せず、区切りは `/` と `\` の両方を使えます。`*` と `?` は区切りをまたがず、単独の要素 `**` は任意の深さに一致します。NTFS 方式ではハードリンクの代表名を使用します。
+`--mft` は NTFS ドライブ全体の生 MFT 読み取りを必須にします。管理者権限がない場合などは終了コード 1 で終了します。ほかに `--top=N`、`--strict`、`--benchmark`、`--workers N`（通常走査のみ）、`--self-test` を指定できます。
+
+`--json` は `statistics.performance.strategy`（`"mft"`、`"fsctl"`、`"filesystem"` のいずれか）と、方式間のフォールバックが発生した場合は `strategy_fallback`/`strategy_fallback_reason` を報告します。終了コード: 0 = 結果を出力、1 = エラー、3 = `--strict` 指定時にスキャンの一部が完了できなかった。
 
 ## dirsizer-fs.exe（任意のファイルシステム、管理者権限不要）
 

@@ -44,4 +44,4 @@ public readonly record struct UnifiedItem(string Path, long Size);
 
 // What dirsizer.exe itself accepts (see the design spec, "Common CLI options"), before each strategy's own
 // adapter translates it into that strategy's native settings type.
-public sealed record UnifiedScanOptions(int Top, bool Files, bool Dirs, bool Strict, int Workers);
+public sealed record UnifiedScanOptions(int Top, bool Files, bool Dirs, bool Strict, int Workers, FileFilter? Filter = null, bool RootChildren = true, bool RequireMft = false);

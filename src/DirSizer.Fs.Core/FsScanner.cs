@@ -34,7 +34,7 @@ sealed record FsResult(
     string[] ErrorSamples,
     DirNode[] Nodes);
 
-sealed record ScanSettings(int Workers, int Top, bool CollectFiles, bool ShowProgress, CancellationToken Cancel = default, IEnumeratorFactory? Enumerators = null);
+sealed record ScanSettings(int Workers, int Top, bool CollectFiles, bool ShowProgress, CancellationToken Cancel = default, IEnumeratorFactory? Enumerators = null, FileFilter? Filter = null, bool CollectDirs = true, bool CollectRootChildren = true);
 
 readonly record struct RootChild(DirNode? Directory, FileHit File);
 
@@ -59,7 +59,7 @@ static class FsScanner
         WalkResult walk;
         try
         {
-            walk = new Walker(settings.Enumerators).Run(root, rootPath.Extended, settings.Workers, settings.Top, settings.CollectFiles, settings.Cancel, progress);
+            walk = new Walker(settings.Enumerators, settings.Filter, settings.CollectRootChildren).Run(root, rootPath.Extended, settings.Workers, settings.Top, settings.CollectFiles, settings.Cancel, progress);
         }
         finally
         {
@@ -75,17 +75,21 @@ static class FsScanner
 
         var mark = total.Elapsed;
         var nodes = walk.Nodes;
-        DirTable.Aggregate(nodes);
+        if (settings.CollectDirs || settings.CollectRootChildren) DirTable.Aggregate(nodes);
+        else nodes[0].Total = walk.Totals.Bytes;
         var aggregation = total.Elapsed - mark;
 
         mark = total.Elapsed;
         var top = settings.Top;
         var directoryTop = new BoundedTop<DirNode>(top);
         var rootChildTop = new BoundedTop<RootChild>(top);
-        foreach (var node in nodes)
+        if (settings.CollectDirs || settings.CollectRootChildren)
         {
-            directoryTop.Add(node, node.Total);
-            if (node.ParentId == 0) rootChildTop.Add(new RootChild(node, default), node.Total);
+            foreach (var node in nodes)
+            {
+                if (settings.CollectDirs) directoryTop.Add(node, node.Total);
+                if (settings.CollectRootChildren && node.ParentId == 0) rootChildTop.Add(new RootChild(node, default), node.Total);
+            }
         }
         foreach (var hit in walk.RootFiles) rootChildTop.Add(new RootChild(null, hit), hit.Size);
 

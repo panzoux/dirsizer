@@ -21,7 +21,7 @@ try
     UnifiedOutput.Write(result, options, Console.Out, Console.Error);
     return options.Strict && result.Unreadable > 0 ? 3 : 0;
 }
-catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
 {
     Console.Error.WriteLine($"error: {exception.Message}");
     return 1;

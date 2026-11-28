@@ -12,9 +12,9 @@ static class BulkIntegration
         // MFT layout re-check open and disable the rescan, so the live-instability path can be tested on a real volume.
         var testDelay = int.TryParse(Environment.GetEnvironmentVariable("DIRSIZER_TEST_BULK_DELAY_AFTER_SCAN_MS"), out var delay) ? Math.Max(0, delay) : 0;
         var testNoRetry = Environment.GetEnvironmentVariable("DIRSIZER_TEST_BULK_NO_RETRY") == "1";
-        var settings = new BulkScanSettings(volume, NoRetry: testNoRetry, TestDelayAfterScanMs: testDelay, Progress: new ScanProgress());
+        var settings = new BulkScanSettings(volume, NoRetry: testNoRetry, TestDelayAfterScanMs: testDelay, Progress: new ScanProgress(), Selection: options.Selection);
 #else
-        var settings = new BulkScanSettings(volume, Progress: new ScanProgress());
+        var settings = new BulkScanSettings(volume, Progress: new ScanProgress(), Selection: options.Selection);
 #endif
         var outcome = BulkScanner.Scan(settings);
         var pipeline = outcome.Pipeline;
@@ -39,10 +39,10 @@ static class BulkIntegration
             relationships.Exact, relationships.FallbackZeroSequence, relationships.FallbackMismatch, relationships.Unresolved, relationships.Samples);
 
         // Like the reference reader, top-N selection happens after the total is taken and is not part of any timed phase.
-        var directories = ResultSelector.SelectTop(pipeline.Candidates.Directories, options.Top, record => record.Size);
-        var files = ResultSelector.SelectTop(pipeline.Candidates.Files, options.Top, record => record.LogicalSize);
+        var directories = pipeline.Candidates.TopDirectories(options.Top);
+        var files = pipeline.Candidates.TopFiles(options.Top);
         return new ScanResult(volume, pipeline.Records, directories, files, relationships.Root, pipeline.Candidates.RootChildren.ToArray(),
-            relationships.UnresolvedRecords, checked((int)scan.Slots), skipped, scanMetrics, outcome.IsStable ? 0 : 3, "bulk", new BulkDetails(outcome));
+            relationships.UnresolvedRecords, checked((int)scan.Slots), skipped, scanMetrics, outcome.IsStable ? 0 : 3, "bulk", new BulkDetails(outcome), pipeline.Candidates.DirectoryCount, pipeline.Candidates.FileCount);
     }
 }
 
