@@ -40,8 +40,8 @@
 |---|---|---|---|---|
 |[x]|A01|Sol|なし|プロジェクト、Contracts/、Cli/、Program.cs、Fs.Core の friend 指定。下記の型を固定。help、引数検証、JSON 往復、異常入力の self-test。未実装機能は明示的に失敗させる|
 |[x]|A02|Luna|なし|scripts/Test-Agent.ps1 とテスト用 fixture 作成関数。期待値の自己検査を単独実行。exe 指定時に不正なダミー出力を与えて不合格になることを示す|
-|[ ]|A03|Sol|A01|Scan/ に実走査と root 検証。偽列挙器で除外枝の Read 呼出0、空ファイル、アクセス拒否、深さ257、ルート失敗を検証|
-|[ ]|A04|Luna|A01|Query/ に find、map、応答上限処理。配列入力で期待値6件、兄弟順を反転した同一結果、200件制限、長い日本語パスで256 KiB制限を検証|
+|[x]|A03|Sol|A01|Scan/ に実走査と root 検証。偽列挙器で除外枝の Read 呼出0、空ファイル、アクセス拒否、深さ257、ルート失敗を検証|
+|[x]|A04|Luna|A01|Query/ に find、map、応答上限処理。配列入力で期待値6件、兄弟順を反転した同一結果、200件制限、長い日本語パスで256 KiB制限を検証|
 |[ ]|A05|Sol|A02,A03,A04|単発 CLI を結線。A03/A04 のテストを --self-test に登録。M1 を通す。ここで常駐不要の利用者に渡せる|
 |[ ]|B01|Sol|A05|Cache/ に予算付き Entry ブロック、worker 内の構築・再生・破棄。偽予算で境界ちょうどと1 B不足、partial の非保持、別条件への再生を検証|
 |[ ]|B02|Sol|A05|Session/ に親の状態機械と子起動、通信、終了処理。偽時計・偽メモリ・偽子で下記遷移テスト。実子との接続は B03|
@@ -159,5 +159,8 @@ git diff --check
 |---|---|---|---|---|---|---|
 |2026-12-23|基線|監督 `/root`|`93da425`|PASS|`dotnet build DirSizer.sln -c Release -m:1 -p:NuGetAudit=false` → 0、警告 0。`dotnet <Release DLL> --self-test` は DirSizer 8 件、DirSizer.Fs 39 件、各 0。`dotnet run --no-build` の apphost はこの作業コピーにあるランタイムファイルで起動に失敗したため、DLL を .NET ホストから直接実行した。|A01/A02|
 |2026-12-23|A02|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|レビューで試験木が `artifacts/` の範囲外と判明。空行を許容し、CLI の異常入力・厳密な型比較・実行時間上限を欠いた。試験木の配置と後片付け、1 行の生バイト検査、数値型と異常入力の確認を差し戻した。|Luna 修正|
-|2026-12-23|A01|実装 `/root/sol_a01` / `gpt-6.2-sol` / medium、監督 `/root`|`93da425` + A01 差分|PASS|隔離した `ArtifactsPath` で Release ソリューションビルド 0、警告 0。Agent の `--self-test` と `--help` 各 0。独立 CLI 6 例でコードと JSON を照合（不正値 2、未結線機能 1）。JSON の往復、重複キー、壊れた UTF-16 エスケープも確認。|A03/A04|
-|2026-12-23|A02|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|`93da425` + A02 差分|PASS|`pwsh -NoProfile -File scripts/Test-Agent.ps1 -Mode Fixture` → 0（12 ファイル、11 ディレクトリ、6 ケース）。`-Mode Cli -Exe <ダミー>` は LF 終端の `{}` に対し、必須フィールド欠落で 1。不存在の root に対する試験は実在しない試験木の子を指定するよう修正。実 Agent の CLI 照合は M1。|A05（A03/A04 待ち）|
+|2026-12-23|A01|実装 `/root/sol_a01` / `gpt-6.2-sol` / medium、監督 `/root`|`95a68ad`|PASS|隔離した `ArtifactsPath` で Release ソリューションビルド 0、警告 0。Agent の `--self-test` と `--help` 各 0。独立 CLI 6 例でコードと JSON を照合（不正値 2、未結線機能 1）。JSON の往復、重複キー、壊れた UTF-16 エスケープも確認。`git archive` から同コミットを Native AOT 発行し、発行 exe の `--self-test` も 0。|A03/A04|
+|2026-12-23|A02|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|`95a68ad`|PASS|`pwsh -NoProfile -File scripts/Test-Agent.ps1 -Mode Fixture` → 0（12 ファイル、11 ディレクトリ、6 ケース）。`-Mode Cli -Exe <ダミー>` は LF 終端の `{}` に対し、必須フィールド欠落で 1。不存在の root に対する試験は実在しない試験木の子を指定するよう修正。実 Agent の CLI 照合は M1。|A05（A03/A04 待ち）|
+|2026-12-23|A04|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|ケース1の `truncated: true` と、配列テストの全件 `false` が不一致。期待値を正本に合わせ、降順投入のヒープ置換、大小文字の同順位、`under` の境界を追加。選抜後の線形検索とフィルターなしの祖先分割も差し戻した。|Luna 修正|
+|2026-12-23|A03|実装 `/root/sol_core` / `gpt-6.2-sol` / high、監督 `/root`|`95a68ad` + `Scan/`|PASS|`dotnet build src/DirSizer.Agent -c Release` → 0、警告 0。Release DLL を読み込んで `ScanSelfTests.Run()` を個別実行 → 0。6 除外名の Read 呼出 0、ファイル・ディレクトリの reparse 除外、子拒否で skipped 1、深さ 256 の処理と 257 の除外、ルート拒否を照合した。|A05（A04 待ち）|
+|2026-12-23|A04|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|`95a68ad` + `Query/`|PASS|`dotnet build src/DirSizer.Agent -c Release` → 0、警告 0、Release DLL の `QuerySelfTests.Run()` → 0。配列6件、兄弟順反転、降順投入から上位200件、同順位、long 上限、256 KiB 内の最長行列を照合。`ResponseLimit.Apply` は出力境界で適用する。|A05|

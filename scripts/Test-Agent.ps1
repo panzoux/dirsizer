@@ -92,18 +92,24 @@ function ConvertTo-Canonical($Value) {
     return ConvertTo-Json -InputObject $Value -Compress -Depth 32
 }
 
-function Assert-Response($Actual, $Expected) {
+function Assert-Response($Actual, $Expected, [string]$Source = 'scan', $Reason = $null) {
     $required = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason')
     $names = @($Actual.Keys)
     if ($names.Count -ne $required.Count -or @($names | Where-Object { $_ -cnotin $required }).Count -ne 0 -or @($required | Where-Object { $_ -cnotin $names }).Count -ne 0) { throw "Unexpected response field names: $($names -join ', ')" }
     foreach ($key in @('code','matched','skipped','v','generation','ageMs')) {
-        if ($Actual[$key] -isnot [ValueType] -or $Actual[$key] -is [bool] -or $Actual[$key] -is [string]) { throw "Response '$key' must be numeric." }
+        if ($Actual[$key] -isnot [long] -and $Actual[$key] -isnot [int]) { throw "Response '$key' must be an integer." }
     }
     foreach ($key in @('code','matched','truncated','skipped','items')) {
         $a = ConvertTo-Canonical $Actual[$key]; $e = ConvertTo-Canonical $Expected[$key]
         if ($a -cne $e) { throw "Response '$key' mismatch. expected=$e actual=$a" }
     }
-    if ($Actual.v -ne 1 -or $Actual.source -cne 'scan' -or $Actual.generation -ne 0 -or $Actual.ageMs -ne 0 -or $null -ne $Actual.reason) { throw 'Response metadata does not match a single-process scan.' }
+    if ($Actual.v -ne 1 -or $Actual.source -cne $Source -or $Actual.generation -ne 0 -or $Actual.ageMs -ne 0 -or $Actual.reason -cne $Reason) { throw 'Unexpected response metadata.' }
+}
+
+function Assert-Failure($Run, [int]$Code, [string]$Reason) {
+    if ($Run.ExitCode -ne $Code) { throw "CLI exit $($Run.ExitCode), expected ${Code}: $($Run.Stderr)" }
+    $expected = @{ code=$Code; matched=0; truncated=$false; skipped=0; items=@() }
+    Assert-Response (Read-JsonLine $Run.Bytes) $expected 'none' $Reason
 }
 
 $artifactRoot = Join-Path $repoRoot 'artifacts'
@@ -138,10 +144,7 @@ try {
             else { $switch = switch ($entry.Key) { 'pathFilter' {'--path-filter'} default { "--$($entry.Key)" } }; $badArgs.Add($switch); $badArgs.Add([string]$entry.Value) }
         }
         $badArgs.Add('--root'); $badArgs.Add($fixture)
-        $run = Invoke-Agent $Exe $badArgs.ToArray()
-        if ($run.ExitCode -ne 2) { throw "Invalid request exit $($run.ExitCode), expected 2: $($run.Stderr)" }
-        $actual = Read-JsonLine $run.Bytes
-        if ($actual.code -ne 2) { throw "Invalid response code $($actual.code), expected 2." }
+        Assert-Failure (Invoke-Agent $Exe $badArgs.ToArray()) 2 'invalid_request'
         $invalidChecks++
     }
     $checks = @(
@@ -150,14 +153,8 @@ try {
         @{ Args=@('find','*','--root',(Join-Path $fixture 'missing-root')); Code=1; Reason='root_unreadable' }
     )
     foreach ($check in $checks) {
-        $run = Invoke-Agent $Exe $check.Args
-        if ($run.ExitCode -ne $check.Code) { throw "Invalid-argument check exit $($run.ExitCode), expected $($check.Code): $($run.Stderr)" }
-        $actual = Read-JsonLine $run.Bytes
-        if ($actual.code -ne $check.Code) { throw "Response code $($actual.code), expected $($check.Code)." }
         $expectedReason = if ($check.ContainsKey('Reason')) { $check.Reason } else { 'invalid_request' }
-        if ($actual.reason -cne $expectedReason -or $actual.items.Count -ne 0 -or $actual.matched -ne 0 -or $actual.truncated -ne $false -or $actual.skipped -ne 0 -or $actual.source -cne 'none' -or $actual.generation -ne 0 -or $actual.ageMs -ne 0) { throw 'Invalid request response does not match the failure envelope.' }
-        $expectedKeys = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason')
-        if (@($actual.Keys | Where-Object { $_ -cnotin $expectedKeys }).Count -gt 0 -or @($expectedKeys | Where-Object { $_ -cnotin $actual.Keys }).Count -gt 0 -or $actual.Keys.Count -ne $expectedKeys.Count) { throw 'Invalid response field names.' }
+        Assert-Failure (Invoke-Agent $Exe $check.Args) $check.Code $expectedReason
     }
     Write-Output "PASS: $($spec.cases.Count) valid fixture cases and $($invalidChecks + $checks.Count) CLI rejection checks"
 } finally {
