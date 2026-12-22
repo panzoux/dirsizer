@@ -45,7 +45,7 @@
 |[x]|A05|Sol|A02,A03,A04|単発 CLI を結線。A03/A04 のテストを --self-test に登録。M1 を通す。ここで常駐不要の利用者に渡せる|
 |[x]|B01|Sol|A05|Cache/ に予算付き Entry ブロック、worker 内の構築・再生・破棄。偽予算で境界ちょうどと1 B不足、partial の非保持、別条件への再生を検証|
 |[x]|B02|Sol|A05|Session/ に親の状態機械と子起動、通信、終了処理。偽時計・偽メモリ・偽子で下記遷移テスト。実子との接続は B03|
-|[ ]|B03|Sol|B01,B02|Program.cs で serve と内部 worker を接続。単発実行と AOT 発行物で self-test。標準出力にログを混ぜない。子異常後の復帰を確認|
+|[x]|B03|Sol|B01,B02|Program.cs で serve と内部 worker を接続。単発実行と AOT 発行物で self-test。標準出力にログを混ぜない。子異常後の復帰を確認|
 |[ ]|B04|Luna|B03|Test-Agent.ps1 に Session モードとプロセス終了検査を追加。scripts/Measure-Agent.ps1 を作り、M2 と計測表を提出|
 |[ ]|B05|Sol|B04|README.md / README-jp.md に実動例、古い結果の扱い、解放方法、実測条件を記載。配布スクリプト変更は別承認。監督が最終回帰を確認|
 
@@ -169,3 +169,5 @@ git diff --check
 |2026-12-23|D01|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`3554c9d` + `Usage/Probe.cs` とテスト|PASS|Release ビルドと `UsageProbeSelfTests.Run()` → 0。偽値で通常、圧縮、スパース、ID 不明、共有違反、4 GiB 超を検証。`RunRealNtfs(artifacts)` → 0。通常ファイルは論理 131073 B、割り当て 135168 B、リンク 1 で独立した `NtQueryInformationFile` と一致。ディレクトリへの型変化も検出。|D02|
 |2026-12-23|B02|実装 `/root/sol_session` / `gpt-6.2-sol` / high、監督 `/root`|`6f15f4d` + `Session/`|PASS|Release ビルドと `SessionSelfTests.Run()` → 0。偽時計・偽メモリ・偽子で保持、世代、fresh、idle、511/512 MiB、取得失敗と回復、予算抑止、子異常後の復帰を照合。64 KiB 境界と以降の復帰、内部応答の無削減、パイプ切断中の走査キャンセルも確認。|B03|
 |2026-12-23|D02|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`6f15f4d` + `Usage/Aggregate.cs` とテスト|PASS|Release ビルドと `UsageAggregateSelfTests.Run()` → 0。仕様例の各行・全体値、順序反転、上位制限、両 sort、リンク辞書の上限、範囲外リンク、観測値の矛盾、型変化・拒否、加算オーバーフロー、除外方針を照合。|D03（B03 の共通ファイル確定待ち）|
+|2026-12-23|B03|実装 `/root/sol_core` / `gpt-6.2-sol` / high、監督 `/root`|`22273ee556463a58d3244d66438c6b31e4899bbc`|PASS|分離した出力先で Release ビルド・win-x64 Native AOT 発行・両 `--self-test` は各 0。通常 apphost と発行 exe に対し、監督がオフ走査、build→hit、子の強制終了→worker_error→次の build、保持中の EOF、親の強制終了後に、確保済み子プロセスハンドルが終了シグナルを返すことを独立に照合。先行出力先では AOT 発行後の apphost にランタイムファイルが残るため、以降は通常と AOT の中間出力を分離。|B04/D03|
+|2026-12-23|B04 計測|実装 `/root/luna_measure` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|計測用 serve の stdin が未リダイレクト、keep に idle 専用引数、拒否される WMI の呼び出しが残存。応答本体から PID を読む点、送信前の計時開始、実出力バイト、圧力の識別、解放後の標本を修正依頼。100ファイルで全経路を実行してから再提出。|Luna 修正|

@@ -7,6 +7,7 @@ namespace DirSizer.Agent;
 [JsonSerializable(typeof(Response))]
 [JsonSerializable(typeof(ResponseItem))]
 [JsonSerializable(typeof(WorkerReply))]
+[JsonSerializable(typeof(UsageResponse))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
 }

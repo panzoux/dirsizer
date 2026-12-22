@@ -184,6 +184,21 @@ could not be reconstructed and it was not a known NTFS metadata record.
 
 Progress is rendered on one updating line to stderr as `current/estimated (percent%)`. This keeps stdout suitable for table output or JSON redirection.
 
+## dirsizer-agent usage
+
+`usage` is a one-shot, read-only command for investigating disk space. It scans a directory below a local NTFS drive root and returns one JSON line.
+
+```powershell
+dotnet publish src\DirSizer.Agent\DirSizer.Agent.csproj -c Release -r win-x64
+$agent = '.\artifacts\publish\DirSizer.Agent\release_win-x64\dirsizer-agent.exe'
+& $agent usage --root . --sort allocated --limit 20
+& $agent usage --root .\artifacts --sort logical
+```
+
+Each row covers a top-level directory and its descendants. Files directly under the root appear in the `.` row. The default sort is allocated bytes, largest first. Totals cover the whole scan even when the result returns fewer rows. The scan includes directories such as `.git`, `obj` and `artifacts`, skips reparse points, and measures the unnamed NTFS data stream. Exit code 3 indicates partial results, with `unknownFiles` counting paths whose allocation could not be determined.
+
+Logical bytes count each hard-link name. Allocated bytes count each file once per row and once in the overall totals, so adding the rows can exceed the overall allocation. `sharedBytes` identifies allocation for files with multiple hard links, including links outside the scan. The space actually freed by deletion depends on those links and other filesystem conditions. [Usage design](docs/design_usage.md)
+
 ## dirsizer.exe (the unified entry point)
 
 `dirsizer.exe` picks the best available, validated scan strategy for the path automatically -- the user

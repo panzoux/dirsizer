@@ -173,6 +173,21 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 スキャン中の進捗状況は `stderr`（標準エラー出力）に `current/estimated (percent%)` の形式で 1 行更新表示されます。そのため、`stdout`（標準出力）を汚すことなく、リダイレクトによる JSON 保存やパイプ処理を安全に行うことができます。
 
+## dirsizer-agent usage
+
+`usage` は、ディスク使用量を調べるための単発・読み取り専用コマンドです。ローカル NTFS ドライブのルートより下にあるディレクトリを走査し、結果を JSON 1 行で返します。
+
+```powershell
+dotnet publish src\DirSizer.Agent\DirSizer.Agent.csproj -c Release -r win-x64
+$agent = '.\artifacts\publish\DirSizer.Agent\release_win-x64\dirsizer-agent.exe'
+& $agent usage --root . --sort allocated --limit 20
+& $agent usage --root .\artifacts --sort logical
+```
+
+各行は直下ディレクトリとその全子孫を集計します。指定ルート直下のファイルは `.` 行にまとめます。既定の並び順は割り当てバイト数の降順です。表示行数を制限しても、全体の合計は走査範囲全体を対象とします。`.git`、`obj`、`artifacts` なども走査に含め、再解析ポイントは除外し、NTFS の無名データストリームを集計します。終了コード 3 は部分結果を表し、`unknownFiles` は割り当て量を確定できなかったパス数です。
+
+論理バイト数はハードリンクの名前ごとに数えます。割り当てバイト数は各行内と全体でそれぞれ同じファイルを 1 回だけ数えるため、行の合計が全体の割り当て量を超えることがあります。`sharedBytes` は複数のハードリンクを持つファイルの割り当て量で、走査範囲外のリンクも考慮します。削除で実際に空く容量は、残るリンクやファイルシステムの状態によって変わります。[usage 設計](docs/design_usage.md)
+
 ## dirsizer.exe（統合エントリポイント）
 
 `dirsizer.exe` はパスに対して利用可能かつ検証済みの最良のスキャン方式を自動的に選びます。ユーザーはどの方式が動いたかを意識する必要はありません。設計の詳細: [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）。

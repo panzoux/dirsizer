@@ -2,7 +2,9 @@ using System.Globalization;
 
 namespace DirSizer.Agent;
 
-internal enum CommandKind { Help, SelfTest, Find, Map, Serve }
+internal enum CommandKind { Help, SelfTest, Find, Map, Serve, Usage }
+
+internal sealed record UsageOptions(UsageSort Sort, int Limit);
 
 internal sealed record CliCommand(
     CommandKind Kind,
@@ -10,13 +12,15 @@ internal sealed record CliCommand(
     string Root = ".",
     string Cache = "off",
     int BudgetMiB = 64,
-    int IdleSeconds = 60);
+    int IdleSeconds = 60,
+    UsageOptions? Usage = null);
 
 internal static class CommandLine
 {
     internal const string Help = """
         dirsizer-agent find <name-glob> [--path-filter <glob>] [--under <dir>] [--limit N] [--root <dir>]
         dirsizer-agent map [--depth N] [--under <dir>] [--limit N] [--root <dir>]
+        dirsizer-agent usage [--sort allocated|logical] [--limit N] [--root <dir>]
         dirsizer-agent serve --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N]
         dirsizer-agent --help | --self-test
         """;
@@ -47,6 +51,9 @@ internal static class CommandLine
             case "map":
                 kind = CommandKind.Map;
                 break;
+            case "usage":
+                kind = CommandKind.Usage;
+                break;
             case "serve":
                 kind = CommandKind.Serve;
                 break;
@@ -55,6 +62,8 @@ internal static class CommandLine
         }
 
         string? root = null;
+        int limit = Request.DefaultLimit;
+        UsageSort sort = UsageSort.Allocated;
         string cache = "off";
         int? budget = null;
         int? idleSeconds = null;
@@ -77,10 +86,12 @@ internal static class CommandLine
                 case "--under" when kind is CommandKind.Find or CommandKind.Map:
                     request = request with { Under = value };
                     break;
-                case "--limit" when kind is CommandKind.Find or CommandKind.Map:
-                    if (!TryReadInt(value, out int limit))
+                case "--limit" when kind is CommandKind.Find or CommandKind.Map or CommandKind.Usage:
+                    if (!TryReadInt(value, out limit))
                         return null;
-                    request = request with { Limit = limit };
+                    break;
+                case "--sort" when kind == CommandKind.Usage && value is ("allocated" or "logical"):
+                    sort = value == "logical" ? UsageSort.Logical : UsageSort.Allocated;
                     break;
                 case "--path-filter" when kind == CommandKind.Find:
                     request = request with { PathFilter = value };
@@ -116,7 +127,12 @@ internal static class CommandLine
                 BudgetMiB: budget ?? 64, IdleSeconds: idleSeconds ?? 60);
         }
 
-        return RequestValidation.TryNormalize(request, out Request normalized)
+        if (kind == CommandKind.Usage)
+            return limit is >= 1 and <= Request.MaxLimit
+                ? new CliCommand(kind, Root: root ?? ".", Usage: new UsageOptions(sort, limit))
+                : null;
+
+        return RequestValidation.TryNormalize(request with { Limit = limit }, out Request normalized)
             ? new CliCommand(kind, normalized, root ?? ".")
             : null;
     }

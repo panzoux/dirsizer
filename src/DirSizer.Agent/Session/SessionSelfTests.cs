@@ -175,6 +175,8 @@ internal static class SessionSelfTests
         input.Write([0xC3, 0x28, (byte)'\n']);
         input.Write("{"u8);
         input.Write("\n{}\n"u8);
+        input.Write("""{"op":"usage"}"""u8);
+        input.Write("\n"u8);
         input.Write("""{"op":"map"}"""u8);
         input.Write("\n"u8);
         input.Write(Encoding.UTF8.GetBytes(statusLine));
@@ -183,14 +185,17 @@ internal static class SessionSelfTests
         using var output = new MemoryStream();
         Check(SessionProtocol.RunAsync(input, output, h.Session).GetAwaiter().GetResult() == 0, "serve EOF");
         string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n');
-        Check(lines.Length == 10 && lines[^1].Length == 0, "one LF response for each request");
+        Check(lines.Length == 11 && lines[^1].Length == 0, "one LF response for each request");
         for (int i = 0; i < lines.Length - 1; i++)
         {
             using JsonDocument json = JsonDocument.Parse(lines[i]);
             JsonElement response = json.RootElement;
-            Check(response.GetProperty("code").GetInt32() == (i is 0 or 7 or 8 ? 0 : 2),
+            Check(response.GetProperty("code").GetInt32() == (i is 0 or 8 or 9 ? 0 : 2),
                 $"input frame {i} response code");
-            if (i is 0 or 8)
+            if (i == 7)
+                Check(response.GetProperty("reason").GetString() == "invalid_request"
+                    && !response.TryGetProperty("totals", out _), "serve rejects usage with its ordinary error envelope");
+            if (i is 0 or 9)
             {
                 Check(response.GetProperty("workerPid").ValueKind == JsonValueKind.Null
                     && response.GetProperty("cache").GetString() == "off"

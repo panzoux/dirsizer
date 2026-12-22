@@ -15,6 +15,8 @@ internal static class Program
         if (command is null)
         {
             Console.Error.WriteLine("Invalid arguments. Run dirsizer-agent --help for usage.");
+            if (args.Length > 0 && args[0] == "usage")
+                return WriteResponse(UsageResponse.FromResult(UsageResult.Failure(UsageSort.Allocated, 2, "invalid_request")));
             return WriteResponse(Response.Failure(2, "invalid_request"));
         }
 
@@ -31,6 +33,9 @@ internal static class Program
                     QuerySelfTests.Run();
                     CacheSelfTests.Run();
                     SessionSelfTests.Run();
+                    UsageProbeSelfTests.Run();
+                    UsageAggregateSelfTests.Run();
+                    UsageContractSelfTests.Run();
                     Console.WriteLine("dirsizer-agent self-test passed.");
                     return 0;
                 }
@@ -42,6 +47,8 @@ internal static class Program
             case CommandKind.Find:
             case CommandKind.Map:
                 return WriteResponse(RunQuery(command.Request!, command.Root));
+            case CommandKind.Usage:
+                return WriteResponse(UsageResponse.FromResult(RunUsage(command.Root, command.Usage!)));
             case CommandKind.Serve:
                 return await RunServeAsync(command).ConfigureAwait(false);
             default:
@@ -66,7 +73,7 @@ internal static class Program
         if (error is not null)
         {
             Response failure = Response.Failure(error == "invalid_request" ? 2 : 1, error);
-            WriteQueryDiagnostic(failure);
+            WriteQueryDiagnostic(failure.Reason, failure.Skipped);
             return WriteResponse(failure);
         }
 
@@ -132,13 +139,44 @@ internal static class Program
             return Response.Failure(1, "worker_error");
         }
 
-        WriteQueryDiagnostic(response);
+        WriteQueryDiagnostic(response.Reason, response.Skipped);
         return response;
     }
 
-    private static void WriteQueryDiagnostic(Response response)
+    private static UsageResult RunUsage(string root, UsageOptions options)
     {
-        switch (response.Reason)
+        UsageResult result;
+        try
+        {
+            result = UsageAggregator.Scan(root, options.Sort, options.Limit);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Usage scan failed. {ex.Message}");
+            return UsageResult.Failure(options.Sort, 1, "worker_error");
+        }
+
+        switch (result.Reason)
+        {
+            case "unsupported_volume":
+                Console.Error.WriteLine("Usage requires a local NTFS volume.");
+                break;
+            case "overflow":
+                Console.Error.WriteLine("The usage totals exceed the supported 64-bit range.");
+                break;
+            case "partial":
+                Console.Error.WriteLine("Some paths could not be fully counted in the usage scan.");
+                break;
+            default:
+                WriteQueryDiagnostic(result.Reason, result.Skipped);
+                break;
+        }
+        return result;
+    }
+
+    private static void WriteQueryDiagnostic(string? reason, int skipped)
+    {
+        switch (reason)
         {
             case "invalid_request":
                 Console.Error.WriteLine("The root must be a local directory below a drive root with no reparse points in its path.");
@@ -147,7 +185,7 @@ internal static class Program
                 Console.Error.WriteLine("The root directory could not be read.");
                 break;
             case "partial":
-                Console.Error.WriteLine($"The scan skipped {response.Skipped} directories.");
+                Console.Error.WriteLine($"The scan skipped {skipped} directories.");
                 break;
             case "worker_error":
                 Console.Error.WriteLine("The query could not be completed.");
@@ -158,9 +196,20 @@ internal static class Program
     private static int WriteResponse(Response response)
     {
         Response bounded = ResponseLimit.Apply(response);
-        Console.Write(JsonSerializer.Serialize(bounded, AgentJsonContext.Default.Response));
+        return WriteJsonLine(JsonSerializer.Serialize(bounded, AgentJsonContext.Default.Response), bounded.Code);
+    }
+
+    private static int WriteResponse(UsageResponse response)
+    {
+        UsageResponse bounded = ResponseLimit.Apply(response);
+        return WriteJsonLine(JsonSerializer.Serialize(bounded, AgentJsonContext.Default.UsageResponse), bounded.Code);
+    }
+
+    private static int WriteJsonLine(string json, int code)
+    {
+        Console.Write(json);
         Console.Write('\n');
         Console.Out.Flush();
-        return bounded.Code;
+        return code;
     }
 }
