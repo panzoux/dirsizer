@@ -1,6 +1,6 @@
 # DirSizer Agent 実装・監督台帳
 
-[仕様 v1](design_agent.md) と [期待値](agent_cases.json) が正本。初期状態は全件未着手。Sol と Luna は担当名の提案で、依頼送信・実装・リリースは未実施。監督はどちらの実装もしていない第三者1名。Astra 固有の情報やこの会話は不要。
+[仕様 v1](design_agent.md) と [期待値](agent_cases.json) が正本。完了欄は監督の PASS 後に更新する。実行したコマンドと検証結果は末尾の実績を参照。
 
 ## 監督モデルと effort
 
@@ -38,8 +38,8 @@
 
 |完了|票|担当|先行 PASS|変更範囲と完了条件|
 |---|---|---|---|---|
-|[ ]|A01|Sol|なし|プロジェクト、Contracts/、Cli/、Program.cs、Fs.Core の friend 指定。下記の型を固定。help、引数検証、JSON 往復、異常入力の self-test。未実装機能は明示的に失敗させる|
-|[ ]|A02|Luna|なし|scripts/Test-Agent.ps1 とテスト用 fixture 作成関数。期待値の自己検査を単独実行。exe 指定時に不正なダミー出力を与えて不合格になることを示す|
+|[x]|A01|Sol|なし|プロジェクト、Contracts/、Cli/、Program.cs、Fs.Core の friend 指定。下記の型を固定。help、引数検証、JSON 往復、異常入力の self-test。未実装機能は明示的に失敗させる|
+|[x]|A02|Luna|なし|scripts/Test-Agent.ps1 とテスト用 fixture 作成関数。期待値の自己検査を単独実行。exe 指定時に不正なダミー出力を与えて不合格になることを示す|
 |[ ]|A03|Sol|A01|Scan/ に実走査と root 検証。偽列挙器で除外枝の Read 呼出0、空ファイル、アクセス拒否、深さ257、ルート失敗を検証|
 |[ ]|A04|Luna|A01|Query/ に find、map、応答上限処理。配列入力で期待値6件、兄弟順を反転した同一結果、200件制限、長い日本語パスで256 KiB制限を検証|
 |[ ]|A05|Sol|A02,A03,A04|単発 CLI を結線。A03/A04 のテストを --self-test に登録。M1 を通す。ここで常駐不要の利用者に渡せる|
@@ -150,3 +150,14 @@ git diff --check
 - C01 Luna — MCP stdio アダプター。対応クライアントと SDK の AOT 適合を検証してから4ツールを登録。ツール一覧・6件の一致・release・切断を実クライアントで試す。MCP の起動設定は利用者の承認後に変更。
 - C02 Sol — 再構築コストとメモリ計測を基に、ディスク索引試作の採否を提案。起動時間、更新検出漏れ、破損復旧、削除方法、保存量を比較し、承認前は保存機能を導入しない。
 - C03 監督 — recent / changed_since / search_content / read_batch は各々の権限と出力制約を先に設計し、独立票に分ける。v1 の試験に混ぜない。
+
+## 実績
+
+2026-12-23 に `93da42592fbcd2f987247426fe853e7ebd6f9e57` から開始。基準 `3cdcb2f` からの差分は設計・台帳・期待値・ロードマップ。選択可能な `gpt-6.2-sol`（medium / high）と `gpt-6-luna`（medium）を確認済み。監督は起動済みの `/root` セッションを使用。SDK は .NET 8.0.425、Windows は 10.0.19045 x64、試験木を置く C: は NTFS。全ビルド・計測を直列に実行する。
+
+|日付|票|担当セッション / モデル / effort|対象|判定|監督が確認したコマンドと結果|次工程|
+|---|---|---|---|---|---|---|
+|2026-12-23|基線|監督 `/root`|`93da425`|PASS|`dotnet build DirSizer.sln -c Release -m:1 -p:NuGetAudit=false` → 0、警告 0。`dotnet <Release DLL> --self-test` は DirSizer 8 件、DirSizer.Fs 39 件、各 0。`dotnet run --no-build` の apphost はこの作業コピーにあるランタイムファイルで起動に失敗したため、DLL を .NET ホストから直接実行した。|A01/A02|
+|2026-12-23|A02|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|レビューで試験木が `artifacts/` の範囲外と判明。空行を許容し、CLI の異常入力・厳密な型比較・実行時間上限を欠いた。試験木の配置と後片付け、1 行の生バイト検査、数値型と異常入力の確認を差し戻した。|Luna 修正|
+|2026-12-23|A01|実装 `/root/sol_a01` / `gpt-6.2-sol` / medium、監督 `/root`|`93da425` + A01 差分|PASS|隔離した `ArtifactsPath` で Release ソリューションビルド 0、警告 0。Agent の `--self-test` と `--help` 各 0。独立 CLI 6 例でコードと JSON を照合（不正値 2、未結線機能 1）。JSON の往復、重複キー、壊れた UTF-16 エスケープも確認。|A03/A04|
+|2026-12-23|A02|実装 `/root/luna` / `gpt-6-luna` / medium、監督 `/root`|`93da425` + A02 差分|PASS|`pwsh -NoProfile -File scripts/Test-Agent.ps1 -Mode Fixture` → 0（12 ファイル、11 ディレクトリ、6 ケース）。`-Mode Cli -Exe <ダミー>` は LF 終端の `{}` に対し、必須フィールド欠落で 1。不存在の root に対する試験は実在しない試験木の子を指定するよう修正。実 Agent の CLI 照合は M1。|A05（A03/A04 待ち）|

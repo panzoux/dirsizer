@@ -1,0 +1,126 @@
+using System.Globalization;
+
+namespace DirSizer.Agent;
+
+internal enum CommandKind { Help, SelfTest, Find, Map, Serve }
+
+internal sealed record CliCommand(
+    CommandKind Kind,
+    Request? Request = null,
+    string Root = ".",
+    string Cache = "off",
+    int BudgetMiB = 64,
+    int IdleSeconds = 60);
+
+internal static class CommandLine
+{
+    internal const string Help = """
+        dirsizer-agent find <name-glob> [--path-filter <glob>] [--under <dir>] [--limit N] [--root <dir>]
+        dirsizer-agent map [--depth N] [--under <dir>] [--limit N] [--root <dir>]
+        dirsizer-agent serve --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N]
+        dirsizer-agent --help | --self-test
+        """;
+
+    internal static CliCommand? Parse(string[] args)
+    {
+        if (args.Length == 0)
+            return null;
+
+        if (args.Length == 1)
+        {
+            if (args[0] == "--help")
+                return new CliCommand(CommandKind.Help);
+            if (args[0] == "--self-test")
+                return new CliCommand(CommandKind.SelfTest);
+        }
+
+        CommandKind kind;
+        var request = new Request(args[0]);
+        int firstOption = 1;
+        switch (args[0])
+        {
+            case "find" when args.Length >= 2:
+                kind = CommandKind.Find;
+                request = request with { Name = args[1] };
+                firstOption = 2;
+                break;
+            case "map":
+                kind = CommandKind.Map;
+                break;
+            case "serve":
+                kind = CommandKind.Serve;
+                break;
+            default:
+                return null;
+        }
+
+        string? root = null;
+        string cache = "off";
+        int? budget = null;
+        int? idleSeconds = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = firstOption; i < args.Length; i += 2)
+        {
+            string option = args[i];
+            if (!seen.Add(option) || i + 1 == args.Length)
+                return null;
+
+            string value = args[i + 1];
+            if (value.Length == 0)
+                return null;
+
+            switch (option)
+            {
+                case "--root":
+                    root = value;
+                    break;
+                case "--under" when kind is CommandKind.Find or CommandKind.Map:
+                    request = request with { Under = value };
+                    break;
+                case "--limit" when kind is CommandKind.Find or CommandKind.Map:
+                    if (!TryReadInt(value, out int limit))
+                        return null;
+                    request = request with { Limit = limit };
+                    break;
+                case "--path-filter" when kind == CommandKind.Find:
+                    request = request with { PathFilter = value };
+                    break;
+                case "--depth" when kind == CommandKind.Map:
+                    if (!TryReadInt(value, out int depth))
+                        return null;
+                    request = request with { Depth = depth };
+                    break;
+                case "--cache" when kind == CommandKind.Serve && value is ("off" or "idle" or "keep"):
+                    cache = value;
+                    break;
+                case "--budget-mib" when kind == CommandKind.Serve:
+                    if (!TryReadInt(value, out int parsedBudget) || parsedBudget is < 16 or > 512)
+                        return null;
+                    budget = parsedBudget;
+                    break;
+                case "--idle-sec" when kind == CommandKind.Serve:
+                    if (!TryReadInt(value, out int parsedIdleSeconds) || parsedIdleSeconds is < 5 or > 3600)
+                        return null;
+                    idleSeconds = parsedIdleSeconds;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (kind == CommandKind.Serve)
+        {
+            if (root is null || (budget.HasValue && cache == "off") || (idleSeconds.HasValue && cache != "idle"))
+                return null;
+            return new CliCommand(kind, Root: root, Cache: cache,
+                BudgetMiB: budget ?? 64, IdleSeconds: idleSeconds ?? 60);
+        }
+
+        return RequestValidation.TryNormalize(request, out Request normalized)
+            ? new CliCommand(kind, normalized, root ?? ".")
+            : null;
+    }
+
+    private static bool TryReadInt(string value, out int number) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+}

@@ -15,5 +15,6 @@
     <ProjectReference Include="..\DirSizer.Core\DirSizer.Core.csproj" />
     <InternalsVisibleTo Include="dirsizer-fs" />
     <InternalsVisibleTo Include="dirsizer" />
+    <InternalsVisibleTo Include="dirsizer-agent" />
   </ItemGroup>
 </Project>
