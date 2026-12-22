@@ -5,9 +5,12 @@ namespace DirSizer.Agent;
 
 internal static class Program
 {
-    private static int Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        if (args.Length > 0 && args[0] == ProcessWorker.CommandArgument)
+            return await RunWorkerAsync(args).ConfigureAwait(false);
+
         CliCommand? command = CommandLine.Parse(args);
         if (command is null)
         {
@@ -26,6 +29,8 @@ internal static class Program
                     ContractSelfTests.Run();
                     ScanSelfTests.Run();
                     QuerySelfTests.Run();
+                    CacheSelfTests.Run();
+                    SessionSelfTests.Run();
                     Console.WriteLine("dirsizer-agent self-test passed.");
                     return 0;
                 }
@@ -37,9 +42,77 @@ internal static class Program
             case CommandKind.Find:
             case CommandKind.Map:
                 return WriteResponse(RunQuery(command.Request!, command.Root));
+            case CommandKind.Serve:
+                return await RunServeAsync(command).ConfigureAwait(false);
             default:
-                Console.Error.WriteLine("The serve command is pending implementation.");
+                Console.Error.WriteLine("Invalid command.");
                 return WriteResponse(Response.Failure(1, "worker_error"));
+        }
+    }
+
+    private static async Task<int> RunServeAsync(CliCommand command)
+    {
+        RootPath root;
+        string? error;
+        try
+        {
+            error = RootValidation.Validate(command.Root, out root);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Root validation failed. {ex.Message}");
+            return WriteResponse(Response.Failure(1, "worker_error"));
+        }
+        if (error is not null)
+        {
+            Response failure = Response.Failure(error == "invalid_request" ? 2 : 1, error);
+            WriteQueryDiagnostic(failure);
+            return WriteResponse(failure);
+        }
+
+        string? executable = Environment.ProcessPath;
+        if (executable is null || string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("Serve mode requires the agent executable or application host.");
+            return WriteResponse(Response.Failure(1, "worker_error"));
+        }
+
+        try
+        {
+            using Stream input = Console.OpenStandardInput();
+            using Stream output = Console.OpenStandardOutput();
+            var session = new AgentSession(command.Cache, command.BudgetMiB * 1024L * 1024,
+                TimeSpan.FromSeconds(command.IdleSeconds), TimeProvider.System, AvailableMemory.ReadBytes,
+                () => ProcessWorker.Start(executable, root.Display));
+            return await SessionProtocol.RunAsync(input, output, session).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Serve failed. {ex.Message}");
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunWorkerAsync(string[] args)
+    {
+        if (args.Length != 2 || string.IsNullOrWhiteSpace(args[1]) || !Console.IsInputRedirected || !Console.IsOutputRedirected)
+        {
+            Console.Error.WriteLine("The internal worker requires a root and redirected standard input and output.");
+            return 2;
+        }
+
+        try
+        {
+            using Stream input = Console.OpenStandardInput();
+            using Stream output = Console.OpenStandardOutput();
+            var engine = new WorkerEngine(new DiskSource(args[1]));
+            await WorkerProtocol.RunAsync(input, output, engine.Execute).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Worker failed. {ex.Message}");
+            return 1;
         }
     }
 
@@ -59,6 +132,12 @@ internal static class Program
             return Response.Failure(1, "worker_error");
         }
 
+        WriteQueryDiagnostic(response);
+        return response;
+    }
+
+    private static void WriteQueryDiagnostic(Response response)
+    {
         switch (response.Reason)
         {
             case "invalid_request":
@@ -74,7 +153,6 @@ internal static class Program
                 Console.Error.WriteLine("The query could not be completed.");
                 break;
         }
-        return response;
     }
 
     private static int WriteResponse(Response response)

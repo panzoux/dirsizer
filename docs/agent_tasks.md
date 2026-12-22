@@ -44,7 +44,7 @@
 |[x]|A04|Luna|A01|Query/ に find、map、応答上限処理。配列入力で期待値6件、兄弟順を反転した同一結果、200件制限、長い日本語パスで256 KiB制限を検証|
 |[x]|A05|Sol|A02,A03,A04|単発 CLI を結線。A03/A04 のテストを --self-test に登録。M1 を通す。ここで常駐不要の利用者に渡せる|
 |[x]|B01|Sol|A05|Cache/ に予算付き Entry ブロック、worker 内の構築・再生・破棄。偽予算で境界ちょうどと1 B不足、partial の非保持、別条件への再生を検証|
-|[ ]|B02|Sol|A05|Session/ に親の状態機械と子起動、通信、終了処理。偽時計・偽メモリ・偽子で下記遷移テスト。実子との接続は B03|
+|[x]|B02|Sol|A05|Session/ に親の状態機械と子起動、通信、終了処理。偽時計・偽メモリ・偽子で下記遷移テスト。実子との接続は B03|
 |[ ]|B03|Sol|B01,B02|Program.cs で serve と内部 worker を接続。単発実行と AOT 発行物で self-test。標準出力にログを混ぜない。子異常後の復帰を確認|
 |[ ]|B04|Luna|B03|Test-Agent.ps1 に Session モードとプロセス終了検査を追加。scripts/Measure-Agent.ps1 を作り、M2 と計測表を提出|
 |[ ]|B05|Sol|B04|README.md / README-jp.md に実動例、古い結果の扱い、解放方法、実測条件を記載。配布スクリプト変更は別承認。監督が最終回帰を確認|
@@ -141,7 +141,7 @@ git diff --check
 |完了|票|担当|先行 PASS|変更範囲と完了条件|
 |---|---|---|---|---|
 |[x]|D01|Sol|A05|Usage/Probe.cs にハンドル単位の情報取得と差替可能な IUsageProbe を作る。通常、圧縮、スパース、ID 不明、共有違反、4 GiB 超を偽値で確認。実 NTFS の通常ファイルでも照合|
-|[ ]|D02|Sol|D01|Usage/Aggregate.cs に走査と集計を実装。除外方針を呼出単位で切り替え、既存 find/map の既定を維持。仕様の数値例、順序反転、予算超過、リンク先が範囲外の例を自動化|
+|[x]|D02|Sol|D01|Usage/Aggregate.cs に走査と集計を実装。除外方針を呼出単位で切り替え、既存 find/map の既定を維持。仕様の数値例、順序反転、予算超過、リンク先が範囲外の例を自動化|
 |[ ]|D03|Sol|D02|Cli/ と Program.cs に単発 usage と専用 JSON 型を追加。AOT で発行し --self-test、M1 を再実行。serve では拒否。README 日英に解放量の注意と使用例を追記|
 |[ ]|D04|Luna|D03|scripts/Test-AgentUsage.ps1 -Exe $exe を新設。仕様の実機試験を実行し、API 値、期待値、実測時間、未試験項目を報告。監督が high で再判定|
 
@@ -167,3 +167,5 @@ git diff --check
 |2026-12-23|A05 / M1|実装 `/root/sol_a01` / `gpt-6.2-sol` / medium、監督 `/root`|`3554c9d36a21819932867ce7b84a3a0cb978cdbb`|PASS|`dotnet build DirSizer.sln -c Release -m:1` → 0、警告 0。既存 Release apphost のセルフテスト 8 件と 39 件、Agent managed/AOT `--self-test`、fixture、managed/AOT CLI（正常6件、拒否7件）、win-x64 Native AOT 発行、CRLF を許容した `git diff --check` は各 0。実 NTFS の junction を除外し、junction 自体と junction 配下の root を拒否。単発は `DiskSource.Visit` を同一プロセスで実行することを差分で確認。`artifacts/agent-review-results/m1.log` / `m1-ntfs.log`。|B01/B02/D01|
 |2026-12-23|B01|実装 `/root/sol_core` / `gpt-6.2-sol` / high、監督 `/root`|`3554c9d` + `Cache/`|PASS|Release ビルドと `CacheSelfTests.Run()` → 0。ブロック確保と UTF-16 分の課金が予算ちょうどの場合と 1 B 不足の場合、部分走査の非保持、別条件の再生、キャンセル、再生中エラー、内部応答に外部上限を適用しないことを照合。再生失敗時は索引を解放し、失敗用の外枠を返すようレビューで確認した。|B03（B02 待ち）|
 |2026-12-23|D01|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`3554c9d` + `Usage/Probe.cs` とテスト|PASS|Release ビルドと `UsageProbeSelfTests.Run()` → 0。偽値で通常、圧縮、スパース、ID 不明、共有違反、4 GiB 超を検証。`RunRealNtfs(artifacts)` → 0。通常ファイルは論理 131073 B、割り当て 135168 B、リンク 1 で独立した `NtQueryInformationFile` と一致。ディレクトリへの型変化も検出。|D02|
+|2026-12-23|B02|実装 `/root/sol_session` / `gpt-6.2-sol` / high、監督 `/root`|`6f15f4d` + `Session/`|PASS|Release ビルドと `SessionSelfTests.Run()` → 0。偽時計・偽メモリ・偽子で保持、世代、fresh、idle、511/512 MiB、取得失敗と回復、予算抑止、子異常後の復帰を照合。64 KiB 境界と以降の復帰、内部応答の無削減、パイプ切断中の走査キャンセルも確認。|B03|
+|2026-12-23|D02|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`6f15f4d` + `Usage/Aggregate.cs` とテスト|PASS|Release ビルドと `UsageAggregateSelfTests.Run()` → 0。仕様例の各行・全体値、順序反転、上位制限、両 sort、リンク辞書の上限、範囲外リンク、観測値の矛盾、型変化・拒否、加算オーバーフロー、除外方針を照合。|D03（B03 の共通ファイル確定待ち）|
