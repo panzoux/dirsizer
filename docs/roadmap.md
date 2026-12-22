@@ -1,5 +1,11 @@
 # DirSizer Roadmap
 
+## Planned workspace search
+
+See the [DirSizer Agent design](design_agent.md), [implementation and review checklist](agent_tasks.md) and [acceptance fixtures](agent_cases.json). The proposed default is a one-shot scan. Session caching is optional.
+
+The [disk usage proposal](design_usage.md) adds a separate read-only command to compare logical and allocated bytes for cleanup.
+
 ## Current baseline
 
 The FSCTL reader is the initial production path. It scans active NTFS records in descending order, parses records from a shared output buffer, preserves full file references, merges extension records into their base record, resolves one consistent parent/name pair, and aggregates directory sizes iteratively.
