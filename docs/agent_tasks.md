@@ -142,8 +142,8 @@ git diff --check
 |---|---|---|---|---|
 |[x]|D01|Sol|A05|Usage/Probe.cs にハンドル単位の情報取得と差替可能な IUsageProbe を作る。通常、圧縮、スパース、ID 不明、共有違反、4 GiB 超を偽値で確認。実 NTFS の通常ファイルでも照合|
 |[x]|D02|Sol|D01|Usage/Aggregate.cs に走査と集計を実装。除外方針を呼出単位で切り替え、既存 find/map の既定を維持。仕様の数値例、順序反転、予算超過、リンク先が範囲外の例を自動化|
-|[ ]|D03|Sol|D02|Cli/ と Program.cs に単発 usage と専用 JSON 型を追加。AOT で発行し --self-test、M1 を再実行。serve では拒否。README 日英に解放量の注意と使用例を追記|
-|[ ]|D04|Luna|D03|scripts/Test-AgentUsage.ps1 -Exe $exe を新設。仕様の実機試験を実行し、API 値、期待値、実測時間、未試験項目を報告。監督が high で再判定|
+|[x]|D03|Sol|D02|Cli/ と Program.cs に単発 usage と専用 JSON 型を追加。AOT で発行し --self-test、M1 を再実行。serve では拒否。README 日英に解放量の注意と使用例を追記|
+|[x]|D04|Luna|D03|scripts/Test-AgentUsage.ps1 -Exe $exe を新設。仕様の実機試験を実行し、API 値、期待値、実測時間、未試験項目を報告。監督が high で再判定|
 
 ## M2 後の別チケット（今回の完了条件外）
 
@@ -171,3 +171,9 @@ git diff --check
 |2026-12-23|D02|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`6f15f4d` + `Usage/Aggregate.cs` とテスト|PASS|Release ビルドと `UsageAggregateSelfTests.Run()` → 0。仕様例の各行・全体値、順序反転、上位制限、両 sort、リンク辞書の上限、範囲外リンク、観測値の矛盾、型変化・拒否、加算オーバーフロー、除外方針を照合。|D03（B03 の共通ファイル確定待ち）|
 |2026-12-23|B03|実装 `/root/sol_core` / `gpt-6.2-sol` / high、監督 `/root`|`22273ee556463a58d3244d66438c6b31e4899bbc`|PASS|分離した出力先で Release ビルド・win-x64 Native AOT 発行・両 `--self-test` は各 0。通常 apphost と発行 exe に対し、監督がオフ走査、build→hit、子の強制終了→worker_error→次の build、保持中の EOF、親の強制終了後に、確保済み子プロセスハンドルが終了シグナルを返すことを独立に照合。先行出力先では AOT 発行後の apphost にランタイムファイルが残るため、以降は通常と AOT の中間出力を分離。|B04/D03|
 |2026-12-23|B04 計測|実装 `/root/luna_measure` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|計測用 serve の stdin が未リダイレクト、keep に idle 専用引数、拒否される WMI の呼び出しが残存。応答本体から PID を読む点、送信前の計時開始、実出力バイト、圧力の識別、解放後の標本を修正依頼。100ファイルで全経路を実行してから再提出。|Luna 修正|
+|2026-12-23|D03|実装 `/root/sol_usage` / `gpt-6.2-sol` / high、監督 `/root`|`d88ef519fb1c9ac4cd34e120701d6bf2505175f7`|PASS|Release ソリューションビルド、既存2ツールの self-test（8件と39件）、Agent managed/AOT `--self-test`、win-x64 AOT 発行、M1 fixture と CLI 13件、差分チェックは各 0。別試験で `obj` の集計、limit 後の全体値、root 不在、serve の usage 拒否後の復帰を確認。find/map の単発と worker は `DiskSource` だけに依存し、`IUsageProbe` 呼び出しは usage に限定。`artifacts/agent-review-results/d03.log` / `d03-usage.log`。|D04|
+|2026-12-23|B04 セッション|実装 `/root/luna_session` / `gpt-6-luna` / medium、監督 `/root`|初回提出|FAIL|idle の子を期限後に PID で開き直す点と、release 前に元の子のハンドルを取得しない点を差し戻し。予算抑止を実証するため、超過後に木を縮小し、release まで scan が続き、解放後に build に戻る試験を要求。|Luna 修正|
+|2026-12-23|B04 計測|実装 `/root/luna_measure` / `gpt-6-luna` / medium、独立レビュー `/root/sol_core` / `gpt-6.2-sol` / high、監督 `/root`|2回目提出|FAIL|`off` への予算引数、PowerShell の予約変数 `$PID`、初回標本の重複、子の未採取が残存。独立レビューで圧力時にログが残らないこと、経過時間に応答後処理が入ること、解放前後のプロセス標本の混用も指摘し、判定と採取の修正を依頼。|Luna 修正|
+|2026-12-23|B04 セッション|実装 `/root/luna_session` / `gpt-6-luna` / medium、監督 `/root`|`d88ef51` + 試験スクリプト修正|BLOCKED|実行で off の6件照合と不正・過大入力からの復帰は PASS。keep、異常終了、idle、予算の各実機試験で `pressure` を観測。保持が解除される `build/pressure` も環境待ちとして扱う。release 応答の世代は終了後の 0 に照合し、次の build で世代が進むことを確認する。`artifacts/agent-review-results/b04-session-phases.log`。|本計測と統合再試験|
+|2026-12-23|B04 計測 / D04|再割当 `/root/sol_measure_finish` と `/root/sol_usage_finish` / `gpt-6.2-sol` / high、監督 `/root`|修正作業|着手|Luna の利用枠に達したため、残っている差し戻しの修正を Sol high に再割当。D04 の初回では圧縮・スパースの API 値が一致したが、`map` が `obj` を返すという試験側の誤った期待で FAIL。|監督が両スクリプトを再実行|
+|2026-12-23|D04|実装 `/root/luna_usage` / `gpt-6-luna` / medium、修正 `/root/sol_usage_finish` / `gpt-6.2-sol` / high、監督 `/root`|`d88ef51` の AOT 発行物|PASS|`scripts/Test-AgentUsage.ps1 -Exe <AOT exe>` → 0、7項目、BLOCKED なし。通常ファイルを別ハンドルで、圧縮・スパースを `GetCompressedFileSizeW` で照合。3→2→1名のハードリンク、空ディレクトリ、obj、junction、find/map の従来動作も実機で一致。API 値、期待値、各 CLI の所要時間は `artifacts/agent-review-results/d04-ec610ceb690749c08d5e4b8978584e42.json`。|D系完了|

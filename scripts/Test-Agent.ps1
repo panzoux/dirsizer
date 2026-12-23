@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Fixture', 'Cli')][string]$Mode = 'Fixture',
+    [ValidateSet('Fixture', 'Cli', 'Session')][string]$Mode = 'Fixture',
     [string]$Exe
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +20,7 @@ function New-AgentFixture([string]$Parent) {
         }
         foreach ($relative in $spec.emptyDirs) { [void][IO.Directory]::CreateDirectory((Join-Path $root $relative)) }
     } catch {
-        if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }
+        Remove-OwnedDirectory $root $Parent 'dirsizer-agent-'
         throw
     }
     return $root
@@ -59,18 +59,17 @@ function Assert-Fixture([string]$Root) {
 function Invoke-Agent([string]$Path, [string[]]$Arguments) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $Path; $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $false
     foreach ($arg in $Arguments) { [void]$psi.ArgumentList.Add($arg) }
     $p = [Diagnostics.Process]::new(); $p.StartInfo = $psi
     try {
         if (-not $p.Start()) { throw "Could not start $Path" }
         $out = [IO.MemoryStream]::new()
         try {
-            $err = $p.StandardError.ReadToEndAsync()
             $copy = $p.StandardOutput.BaseStream.CopyToAsync($out)
             if (-not $p.WaitForExit(30000)) { try { $p.Kill($true) } catch {}; throw "Timed out: $Path" }
-            if (-not $copy.Wait(30000) -or -not $err.Wait(30000)) { try { $p.Kill($true) } catch {}; throw "Timed out draining output: $Path" }
-            [pscustomobject]@{ ExitCode=$p.ExitCode; Bytes=$out.ToArray(); Stderr=$err.Result }
+            if (-not $copy.Wait(30000)) { try { $p.Kill($true) } catch {}; throw "Timed out draining output: $Path" }
+            [pscustomobject]@{ ExitCode=$p.ExitCode; Bytes=$out.ToArray(); Stderr='' }
         } finally { $out.Dispose() }
     } finally { $p.Dispose() }
 }
@@ -112,6 +111,285 @@ function Assert-Failure($Run, [int]$Code, [string]$Reason) {
     Assert-Response (Read-JsonLine $Run.Bytes) $expected 'none' $Reason
 }
 
+function Start-AgentSession([string]$Path, [string]$Root, [string]$Cache, [int]$IdleSec = 60, [int]$BudgetMiB = 16) {
+    $psi = [Diagnostics.ProcessStartInfo]::new(); $psi.FileName = $Path; $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $false
+    foreach ($arg in @('serve','--root',$Root,'--cache',$Cache)) { [void]$psi.ArgumentList.Add($arg) }
+    if ($Cache -eq 'idle') { [void]$psi.ArgumentList.Add('--idle-sec'); [void]$psi.ArgumentList.Add([string]$IdleSec) }
+    if ($Cache -ne 'off') { [void]$psi.ArgumentList.Add('--budget-mib'); [void]$psi.ArgumentList.Add([string]$BudgetMiB) }
+    $p = [Diagnostics.Process]::new(); $p.StartInfo = $psi
+    if (-not $p.Start()) { throw 'Could not start serve process.' }
+    return $p
+}
+function Send-SessionLine($Process, [string]$Line, [int]$TimeoutMs = 10000) {
+    $Process.StandardInput.WriteLine($Line); $Process.StandardInput.Flush()
+    $task = $Process.StandardOutput.ReadLineAsync()
+    if (-not $task.Wait($TimeoutMs)) { try { $Process.Kill($true) } catch {}; throw "Session response timed out for $Line" }
+    if ($null -eq $task.Result) { throw "Session closed before response for $Line (exit $($Process.ExitCode))." }
+    try { $response = ConvertFrom-Json -InputObject $task.Result -AsHashtable } catch { throw "Bad session JSON: $($task.Result)" }
+    if ($response.code -eq 0 -and $response.reason -ceq 'pressure') {
+        throw "BLOCKED_PRESSURE: the agent returned $($response.source)/pressure for request $Line."
+    }
+    return $response
+}
+function Stop-AgentSession($Process, [int]$TimeoutMs = 4000) {
+    if ($Process.HasExited) { return }
+    try { $Process.StandardInput.Close() } catch {}
+    if (-not $Process.WaitForExit($TimeoutMs)) { try { $Process.Kill($true) } catch {}; [void]$Process.WaitForExit(2000) }
+}
+function Get-SessionWorkerHandle($Session, [string]$Phase) {
+    $status = Send-SessionLine $Session '{"op":"status"}'
+    if ($status.reason -ceq 'pressure') { throw "BLOCKED_PRESSURE: $Phase status reported pressure." }
+    if ($null -eq $status.workerPid) { throw "$Phase status has no worker PID." }
+    $workerPid = [int]$status.workerPid
+    if ($workerPid -le 0) { throw "$Phase status has an invalid worker PID." }
+    $worker = [Diagnostics.Process]::GetProcessById($workerPid)
+    try { $null = $worker.Handle }
+    catch { $worker.Dispose(); throw "$Phase could not open the reported worker process handle." }
+    return $worker
+}
+function Assert-RetentionResponse($Response, [string]$Source, [int]$Generation, [string]$Phase) {
+    if ($Response.reason -ceq 'pressure' -and $Response.source -ceq 'scan') {
+        throw "BLOCKED_PRESSURE: $Phase returned scan/pressure."
+    }
+    if ($Response.code -ne 0 -or $Response.source -cne $Source -or $Response.generation -ne $Generation -or $Response.reason -ne $null) {
+        throw "$Phase expected $Source generation $Generation; got $(ConvertTo-Json $Response -Compress -Depth 20)."
+    }
+}
+function Remove-OwnedDirectory([string]$Path, [string]$ExpectedParent, [string]$NamePrefix) {
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $parentPath = [IO.Path]::GetFullPath($ExpectedParent).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not $fullPath.StartsWith($parentPath, [StringComparison]::OrdinalIgnoreCase) -or
+        -not ([IO.Path]::GetFileName($fullPath)).StartsWith($NamePrefix, [StringComparison]::Ordinal)) {
+        throw "Refusing cleanup outside owned test directory: $fullPath"
+    }
+    if ([IO.Directory]::Exists($fullPath)) { [IO.Directory]::Delete($fullPath, $true) }
+}
+function New-SessionFind([string]$Name='*.cs', [string]$Under=$null, [bool]$Fresh=$false) {
+    $r = [ordered]@{ op='find'; name=$Name }
+    if ($Under) { $r.under=$Under }; if ($Fresh) { $r.fresh=$true }
+    return ($r | ConvertTo-Json -Compress)
+}
+function Assert-SessionItems($Response, $Expected, [string]$Source, [int]$Generation) {
+    if ($Response.code -ne 0 -or $Response.source -cne $Source -or $Response.generation -ne $Generation -or $Response.reason -ne $null) { throw "Unexpected session metadata: $(ConvertTo-Json $Response -Compress -Depth 20)" }
+    if ((ConvertTo-Canonical $Response.items) -cne (ConvertTo-Canonical $Expected)) { throw 'Session item set differs from expected.' }
+}
+function Assert-SessionOff([string]$Exe, [string]$Root) {
+    $p=Start-AgentSession $Exe $Root 'off'
+    try {
+        foreach ($case in $spec.cases) {
+            $obj=[ordered]@{}; foreach ($e in $case.request.GetEnumerator()) { $obj[$e.Key]=$e.Value }
+            $a=Send-SessionLine $p ($obj | ConvertTo-Json -Compress)
+            Assert-Response $a $case.expected 'scan'
+            $status=Send-SessionLine $p '{"op":"status"}'
+            if ($status.cache -cne 'off' -or $null -ne $status.workerPid -or $status.indexBytes -ne 0) { throw 'off status after request retained worker or index bytes.' }
+        }
+        $s=Send-SessionLine $p '{"op":"status"}'
+        if ($s.cache -cne 'off' -or $null -ne $s.workerPid -or $s.indexBytes -ne 0) { throw 'off status did not report an empty cache.' }
+    } finally { Stop-AgentSession $p; $p.Dispose() }
+}
+function Assert-SessionKeep([string]$Exe, [string]$Root) {
+    $p=Start-AgentSession $Exe $Root 'keep'
+    try {
+        $r=Send-SessionLine $p (New-SessionFind '*.CS' 'src')
+        Assert-SessionItems $r @(@{path='src/A.cs';bytes=0L},@{path='src/b.cs';bytes=2L},@{path='src/sub/日本.cs';bytes=5L}) 'build' 1
+        $initialWorker = Get-SessionWorkerHandle $p 'keep build'
+        $pid0 = $initialWorker.Id
+        $initialWorker.Dispose()
+        $m=Send-SessionLine $p '{"op":"map","depth":1}'
+        Assert-RetentionResponse $m 'hit' 1 'kept map'
+        $single=Invoke-Agent $Exe @('map','--depth','1','--root',$Root)
+        if ($single.ExitCode -ne 0 -or (ConvertTo-Canonical $m.items) -cne (ConvertTo-Canonical (Read-JsonLine $single.Bytes).items)) { throw 'keep map differs from single-shot map.' }
+        if ($m.source -cne 'hit' -or $m.generation -ne 1) { throw 'map did not hit same generation.' }
+        $a=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $a 'hit' 1 'kept full find'
+        $single=Invoke-Agent $Exe @('find','*.cs','--root',$Root)
+        if ((ConvertTo-Canonical $a.items) -cne (ConvertTo-Canonical (Read-JsonLine $single.Bytes).items)) { throw 'keep find differs from single-shot find.' }
+        [IO.File]::WriteAllText((Join-Path $Root 'new.cs'),'new')
+        $stale=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $stale 'hit' 1 'stale addition query'
+        if ($stale.source -cne 'hit' -or $stale.matched -ne 4) { throw 'kept index unexpectedly observed addition.' }
+        $fresh=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
+        Assert-RetentionResponse $fresh 'build' 2 'fresh addition'
+        if ($fresh.source -cne 'build' -or $fresh.generation -ne 2 -or $fresh.matched -ne 5) { throw 'fresh addition did not rebuild.' }
+        [IO.File]::Delete((Join-Path $Root 'new.cs'))
+        $staleDelete=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $staleDelete 'hit' 2 'stale deletion query'
+        if ($staleDelete.source -cne 'hit' -or $staleDelete.items.path -notcontains 'new.cs') { throw 'kept index unexpectedly observed deletion.' }
+        $fresh=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
+        Assert-RetentionResponse $fresh 'build' 3 'fresh deletion'
+        if ($fresh.generation -ne 3 -or $fresh.matched -ne 4) { throw 'fresh deletion did not rebuild.' }
+        [IO.File]::Move((Join-Path $Root 'src2/Z.cs'),(Join-Path $Root 'src2/R.cs'))
+        $old=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $old 'hit' 3 'stale rename query'
+        if ($old.source -cne 'hit' -or $old.items.path -notcontains 'src2/Z.cs') { throw 'kept index did not retain pre-rename result.' }
+        $new=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
+        Assert-RetentionResponse $new 'build' 4 'fresh rename'
+        if ($new.generation -ne 4 -or $new.items.path -contains 'src2/Z.cs' -or $new.items.path -notcontains 'src2/R.cs') { throw 'fresh rename did not update results.' }
+        [IO.File]::Move((Join-Path $Root 'src2/R.cs'),(Join-Path $Root 'src2/Z.cs'))
+        $tracked = Get-SessionWorkerHandle $p 'release'
+        try {
+            $rel = Send-SessionLine $p '{"op":"release"}'
+            Assert-RetentionResponse $rel 'none' 0 'first release'
+            $rel2 = Send-SessionLine $p '{"op":"release"}'
+            Assert-RetentionResponse $rel2 'none' 0 'second release'
+            if ($null -ne $rel.workerPid -or $null -ne $rel2.workerPid -or $rel.indexBytes -ne 0 -or $rel2.indexBytes -ne 0 -or $rel.ageMs -ne 0 -or $rel2.ageMs -ne 0) {
+                throw 'release did not return empty worker state.'
+            }
+            if (-not $tracked.WaitForExit(3000)) { throw 'release status cleared PID but original worker handle remained alive.' }
+        } finally {
+            if (-not $tracked.HasExited) {
+                try { $tracked.Kill() } catch {}
+                [void]$tracked.WaitForExit(2000)
+            }
+            $tracked.Dispose()
+        }
+        $again=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $again 'build' 5 'post-release rebuild'
+    } finally { Stop-AgentSession $p; $p.Dispose() }
+}
+function Assert-SessionValidation([string]$Exe, [string]$Root) {
+    # Input error recovery is independent of retention pressure and is always exercised.
+    $p=Start-AgentSession $Exe $Root 'off'
+    try {
+        $bad=@('{','{"op":"nope"}','{"op":"find","name":"*","limit":0}','{"op":"status","x":1}',('{"op":"status"}' + (' ' * 65540)))
+        foreach ($request in $spec.invalid) {
+            $line=ConvertTo-Json -InputObject $request -Compress
+            $x=Send-SessionLine $p $line
+            if ($x.code -ne 2 -or $x.reason -cne 'invalid_request') { throw "Invalid fixture request was not rejected: $line" }
+        }
+        foreach ($line in $bad) { $x=Send-SessionLine $p $line; if ($x.code -ne 2) { throw 'Invalid/oversized input did not return code 2.' } }
+        $ok=Send-SessionLine $p (New-SessionFind); if ($ok.code -ne 0 -or $ok.source -cne 'scan') { throw 'Valid request failed after invalid input.' }
+    } finally { Stop-AgentSession $p; $p.Dispose() }
+}
+
+function Assert-SessionProcessExits([string]$Exe, [string]$Root) {
+    # Retained EOF must close the exact child reported by status.
+    $p = Start-AgentSession $Exe $Root 'keep'
+    $child = $null
+    try {
+        $response = Send-SessionLine $p (New-SessionFind)
+        Assert-RetentionResponse $response 'build' 1 'retained EOF build'
+        $child = Get-SessionWorkerHandle $p 'retained EOF'
+        Stop-AgentSession $p
+        if (-not $child.WaitForExit(5000)) { throw "worker $($child.Id) survived retained EOF." }
+    } finally {
+        if (-not $p.HasExited) { Stop-AgentSession $p }
+        if ($child) {
+            if (-not $child.HasExited) {
+                try { $child.Kill() } catch {}
+                [void]$child.WaitForExit(2000)
+            }
+            $child.Dispose()
+        }
+        $p.Dispose()
+    }
+    # Abrupt parent termination: capture its worker, kill only this parent, then check exact child.
+    $p = Start-AgentSession $Exe $Root 'keep'
+    $child = $null
+    try {
+        $response = Send-SessionLine $p (New-SessionFind)
+        Assert-RetentionResponse $response 'build' 1 'abrupt-parent build'
+        $child = Get-SessionWorkerHandle $p 'abrupt parent'
+        $childPid = $child.Id
+        $p.Kill()
+        if (-not $p.WaitForExit(3000)) { throw 'serve parent did not exit after Kill().' }
+        if (-not $child.WaitForExit(5000)) { throw "worker $childPid survived abrupt parent." }
+    } finally {
+        if (-not $p.HasExited) { try { $p.Kill() } catch {} }
+        if ($child) {
+            if (-not $child.HasExited) {
+                try { $child.Kill() } catch {}
+                [void]$child.WaitForExit(2000)
+            }
+            $child.Dispose()
+        }
+        $p.Dispose()
+    }
+    $p=Start-AgentSession $Exe $Root 'keep'
+    try {
+        $ok = Send-SessionLine $p (New-SessionFind)
+        Assert-RetentionResponse $ok 'build' 1 'worker-kill build'
+        $child = Get-SessionWorkerHandle $p 'worker kill'
+        try {
+            $child.Kill()
+            if (-not $child.WaitForExit(3000)) { throw 'worker kill did not terminate the process handle.' }
+        } finally { $child.Dispose() }
+        $err=Send-SessionLine $p (New-SessionFind); if ($err.code -ne 1 -or $err.reason -cne 'worker_error') { throw 'Killed worker was not reported as worker_error.' }
+        $rec=Send-SessionLine $p (New-SessionFind); if ($rec.code -ne 0 -or $rec.source -cne 'build') { throw 'Session failed to recover after worker death.' }
+    } finally { Stop-AgentSession $p; $p.Dispose() }
+}
+function Assert-SessionIdle([string]$Exe,[string]$Root) {
+    $p=Start-AgentSession $Exe $Root 'idle' 5
+    $child = $null
+    try {
+        $response = Send-SessionLine $p (New-SessionFind)
+        Assert-RetentionResponse $response 'build' 1 'idle initial build'
+        $child = Get-SessionWorkerHandle $p 'idle initial build'
+
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        $status = $null
+        while ($deadline.Elapsed.TotalSeconds -lt 8) {
+            Start-Sleep -Milliseconds 400
+            $status = Send-SessionLine $p '{"op":"status"}'
+            if ($null -eq $status.workerPid) { break }
+        }
+        if ($null -eq $status -or $status.workerPid -or $deadline.Elapsed.TotalSeconds -gt 8) {
+            throw 'idle worker did not expire within 8 seconds.'
+        }
+        if (-not $child.WaitForExit(1000)) {
+            throw 'idle status cleared PID while original worker handle remained alive.'
+        }
+        $child.Dispose()
+        $child = $null
+
+        $again = Send-SessionLine $p (New-SessionFind)
+        Assert-RetentionResponse $again 'build' 2 'post-idle rebuild'
+    } finally {
+        if ($child) {
+            if (-not $child.HasExited) {
+                try { $child.Kill() } catch {}
+                [void]$child.WaitForExit(2000)
+            }
+            $child.Dispose()
+        }
+        Stop-AgentSession $p
+        $p.Dispose()
+    }
+}
+function Assert-SessionBudget([string]$Exe,[string]$Parent) {
+    $root=Join-Path $Parent ('budget-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($root)
+    $p=$null
+    try {
+        # Deep valid components produce ~2,200-character paths: their retained strings alone exceed 16 MiB.
+        $leaf = $root
+        for ($depth = 0; $depth -lt 10; $depth++) {
+            $component = ('d{0:D2}' -f $depth) + ('x' * 217)
+            $leaf = Join-Path $leaf $component
+            [void][IO.Directory]::CreateDirectory($leaf)
+        }
+        for ($number = 0; $number -lt 4500; $number++) {
+            $name = 'f{0:D5}.cs' -f $number
+            [IO.File]::WriteAllBytes((Join-Path $leaf $name), [byte[]]@())
+        }
+        $p=Start-AgentSession $Exe $root 'keep' 60 16
+        $r=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000
+        if ($r.source -cne 'scan' -or $r.reason -cne 'budget' -or $r.code -ne 0 -or $r.items.Count -ne 1 -or $r.matched -ne 4500) { throw "Budget overflow was not surfaced correctly: $(ConvertTo-Json $r -Compress -Depth 10)" }
+        foreach($dir in [IO.Directory]::GetDirectories($root)){[IO.Directory]::Delete($dir,$true)}
+        [IO.File]::WriteAllText((Join-Path $root 'single.cs'),'x')
+        $again=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000
+        Assert-RetentionResponse $again 'scan' 0 'suppressed budget retry'
+        if ($again.reason -cne 'budget' -or $again.matched -ne 1 -or $again.items[0].path -cne 'single.cs') { throw 'Budget suppression did not preserve complete scan results after tree shrank.' }
+        $released=Send-SessionLine $p '{"op":"release"}'
+        if ($released.workerPid) { throw 'release after budget overflow retained worker.' }
+        $retry=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000
+        if ($retry.source -cne 'build' -or $retry.reason -ne $null -or $retry.matched -ne 1 -or $retry.generation -ne 1 -or $retry.items[0].path -cne 'single.cs') { throw 'release did not permit a successful rebuild on the smaller tree.' }
+    } finally {
+        if($p){Stop-AgentSession $p; $p.Dispose()}
+        Remove-OwnedDirectory $root $Parent 'budget-'
+    }
+}
+
 $artifactRoot = Join-Path $repoRoot 'artifacts'
 [void][IO.Directory]::CreateDirectory($artifactRoot)
 $fixture = $null
@@ -119,8 +397,32 @@ try {
     $fixture = New-AgentFixture $artifactRoot
     $fixtureSummary = Assert-Fixture $fixture
     if ($Mode -eq 'Fixture') { $fixtureSummary | ConvertTo-Json -Compress; exit 0 }
-    if (-not $Exe) { throw '-Exe is required for Cli mode.' }
+    if (-not $Exe) { throw '-Exe is required for Cli or Session mode.' }
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    if ($Mode -eq 'Session') {
+        Assert-SessionOff $Exe $fixture
+        Assert-SessionValidation $Exe $fixture
+        Write-Output 'PASS: off parity and invalid or oversized input recovery'
+        $blocked = $false
+        $phases = [ordered]@{
+            'keep freshness and release' = { Assert-SessionKeep $Exe $fixture }
+            'EOF, parent exit and worker recovery' = { Assert-SessionProcessExits $Exe $fixture }
+            'idle expiry' = { Assert-SessionIdle $Exe $fixture }
+            'budget overflow and retry' = { Assert-SessionBudget $Exe $artifactRoot }
+        }
+        foreach ($phase in $phases.GetEnumerator()) {
+            try {
+                & $phase.Value
+                Write-Output "PASS: $($phase.Key)"
+            } catch {
+                if (-not $_.Exception.Message.StartsWith('BLOCKED_PRESSURE:', [StringComparison]::Ordinal)) { throw }
+                $blocked = $true
+                Write-Output "BLOCKED: $($phase.Key). $($_.Exception.Message)"
+            }
+        }
+        if ($blocked) { exit 2 }
+        exit 0
+    }
     foreach ($case in $spec.cases) {
         $args = [Collections.Generic.List[string]]::new(); $args.Add([string]$case.request.op)
         foreach ($entry in $case.request.GetEnumerator()) {
@@ -157,6 +459,12 @@ try {
         Assert-Failure (Invoke-Agent $Exe $check.Args) $check.Code $expectedReason
     }
     Write-Output "PASS: $($spec.cases.Count) valid fixture cases and $($invalidChecks + $checks.Count) CLI rejection checks"
+} catch {
+    if ($_.Exception.Message.StartsWith('BLOCKED_PRESSURE:', [StringComparison]::Ordinal)) {
+        Write-Output "BLOCKED: $($_.Exception.Message)"
+        exit 2
+    }
+    throw
 } finally {
-    if ($fixture -and [IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture, $true) }
+    if ($fixture) { Remove-OwnedDirectory $fixture $artifactRoot 'dirsizer-agent-' }
 }

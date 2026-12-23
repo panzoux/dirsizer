@@ -1,6 +1,6 @@
 # usage — ディスク掃除に向けた容量調査
 
-[Agent 設計](design_agent.md) の M1 後に加える単発・読取専用 CLI。[作業票 D01〜D04](agent_tasks.md)。未実装。
+[Agent 設計](design_agent.md) の M1 後に加えた単発・読取専用 CLI。実装と実機試験の記録は [作業票 D01〜D04](agent_tasks.md) を参照。
 
 ```powershell
 dirsizer-agent usage --root . --sort allocated --limit 20
