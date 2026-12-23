@@ -16,9 +16,10 @@ internal record Response
     public long AgeMs { get; init; }
     public string? Reason { get; init; }
     public string? Notice { get; init; }
+    public bool UpToDate { get; init; } = true;
 
     internal static Response Failure(int code, string reason) =>
-        new() { Code = code, Source = "none", Reason = reason };
+        new() { Code = code, Source = "none", Reason = reason, UpToDate = false };
 }
 
 internal sealed record ResponseItem(

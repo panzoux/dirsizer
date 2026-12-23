@@ -12,6 +12,17 @@ internal interface IEntrySource
     ScanReport Visit(Action<Entry> accept, CancellationToken stop, string under = ".");
 }
 
+// A source that can tell which part of an earlier index is out of date.
+internal interface IIndexSource : IEntrySource
+{
+    // False when changes cannot be followed here; use Visit instead. A null index with a complete report means that it
+    // exceeded the budget.
+    bool TryBuild(Action<Entry> accept, long budgetBytes, CancellationToken stop, out ScanReport report, out EntryIndex? index);
+
+    // updated is set only for Updated.
+    RefreshOutcome Refresh(EntryIndex index, long budgetBytes, CancellationToken stop, out EntryIndex? updated);
+}
+
 internal interface IQuery
 {
     void Accept(Entry entry);

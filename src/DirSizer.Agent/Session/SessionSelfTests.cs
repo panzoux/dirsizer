@@ -39,17 +39,25 @@ internal static class SessionSelfTests
         keep.Clock.Advance(TimeSpan.FromMilliseconds(123));
         Check(keep.Session.Execute(Map) is { Source: "hit", Generation: 1, AgeMs: 123 }
             && keep.Workers.Count == 1, "hit uses the original worker and monotonic build time");
+        keep.Reply = new WorkerReply(new Response { Source = "update" }, 50, true);
+        Check(keep.Session.Execute(Map) is { Source: "update", Generation: 2, AgeMs: 0 } && keep.Workers.Count == 1,
+            "an update is a new generation from the same worker");
+        keep.Reply = new WorkerReply(new Response { Source = "build" }, 42, true);
+        Check(keep.Session.Execute(Map) is { Source: "build", Generation: 3 } && keep.Workers.Count == 1,
+            "a worker may rebuild when its changes cannot be followed");
+        keep.Reply = null;
+        keep.Clock.Advance(TimeSpan.FromMilliseconds(123));
         Check(keep.Session.Execute(Status) is SessionStatusResponse
-            { Cache: "keep", WorkerPid: 1, IndexBytes: 42, Generation: 1, AgeMs: 123, Source: "none" },
+            { Cache: "keep", WorkerPid: 1, IndexBytes: 42, Generation: 3, AgeMs: 123, UpToDate: false, Source: "none" },
             "status reports ready state");
-        Check(keep.Session.Execute(Map with { Fresh = true }) is { Source: "build", Generation: 2 }
+        Check(keep.Session.Execute(Map with { Fresh = true }) is { Source: "build", Generation: 4 }
             && keep.Workers[0].Disposed, "fresh stops the original worker before rebuilding");
 
         for (int i = 0; i < 2; i++)
             Check(keep.Session.Execute(Release) is SessionStatusResponse
                 { Code: 0, WorkerPid: null, IndexBytes: 0, Generation: 0, AgeMs: 0, Reason: null }
                 && keep.Last.Disposed, "release is idempotent and waits for exit");
-        Check(keep.Session.Execute(Map) is { Source: "build", Generation: 3 }, "release preserves generation counter");
+        Check(keep.Session.Execute(Map) is { Source: "build", Generation: 5 }, "release preserves generation counter");
         keep.Session.Dispose();
         Check(keep.Last.Disposed, "session disposal releases a retained worker");
     }

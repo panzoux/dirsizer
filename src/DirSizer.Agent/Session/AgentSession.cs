@@ -123,7 +123,7 @@ internal sealed class AgentSession(
         Response result = reply.Result;
         if (reply.Retained)
         {
-            if (result.Source == "build")
+            if (result.Source is "build" or "update")
             {
                 generation = ++generationCounter;
                 completedBuildAt = clock.GetTimestamp();
@@ -161,7 +161,7 @@ internal sealed class AgentSession(
         if (reply.Retained)
         {
             return retain && result.Code == 0 && reply.IndexBytes >= 0 && reply.IndexBytes <= budgetBytes
-                && result.Source == (generation == 0 ? "build" : "hit");
+                && (generation == 0 ? result.Source == "build" : result.Source is "hit" or "update" or "build");
         }
 
         return reply.IndexBytes == 0 && (result.Source switch
@@ -180,7 +180,8 @@ internal sealed class AgentSession(
         Generation = generation,
         AgeMs = AgeMs(),
         Reason = reason,
-        Source = "none"
+        Source = "none",
+        UpToDate = false
     };
 
     private long AgeMs() => generation == 0 ? 0 : (long)clock.GetElapsedTime(completedBuildAt).TotalMilliseconds;

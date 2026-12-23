@@ -51,22 +51,31 @@ dirsizer-agent --help | --self-test
 ### 応答
 
 ```json
-{"v":1,"code":0,"items":[{"path":"src/A.cs","bytes":0}],"matched":1,"truncated":false,"skipped":0,"source":"scan","generation":0,"ageMs":0,"reason":null,"excluded":0,"notice":null}
+{"v":1,"code":0,"items":[{"path":"src/A.cs","bytes":0}],"matched":1,"truncated":false,"skipped":0,"source":"scan","generation":0,"ageMs":0,"reason":null,"excluded":0,"notice":null,"upToDate":true}
 ```
 
 excluded は under の下で、名前により除外したディレクトリと .gitignore により除外したファイル・ディレクトリの数（除外した中は数えない）。0 でなければ、一致0件でも除外した中に存在し得る。notice は通常 null。under が除外ディレクトリ自身かその中なら under_excluded、見つからなければ under_not_found（リンク経由は辿らないため、これに含む）。いずれも code=0 で、中を調べるにはその場所を root に指定し、中のファイルも規則に一致する場合は gitignore を off にする。partial で存在を判定できないときは null。reason とは独立で、単発・構築・再生で同じ値になる。失敗と status / release では excluded=0、notice=null。usage には付けない。
 
 map 行は path, files, bytes。全フィールド必須。skipped は読めなかった子ディレクトリ数（規定除外を含まない）。code は 0 成功、1 ルート読取不能・内部エラー、2 入力不正、3 部分走査。単発の終了値も同じ。1/2 は items 空、他の数値0（v/code 除く）、truncated=false、source=none、reason=root_unreadable / worker_error / invalid_request。3 は取得済みの行を返し reason=partial。serve は要求失敗でも継続し、正常 EOF は終了値0。
 
-source は scan / build / hit / none。generation は親が成功した構築ごとに1から増やす。非保持時0、ageMs は構築完了からの単調時計での経過時間。status と release は source=none、items 空、matched/skipped=0、truncated=false、現在の generation/ageMs を返し、さらに cache, workerPid（未起動なら null）, indexBytes を付ける。release は終了確認後の値。reason は通常 null、退避時は下記の理由。失敗・partial が優先。
+source は scan / build / hit / update / none。update は変更のあったディレクトリだけを読み直した結果。upToDate は、走査するか変更ジャーナルを確認して要求時点の状態を反映したとき true、確認できない hit と失敗、status / release では false。generation は親が成功した構築・更新ごとに1から増やす。非保持時0、ageMs は構築・更新の完了からの単調時計での経過時間。status と release は source=none、items 空、matched/skipped=0、truncated=false、現在の generation/ageMs を返し、さらに cache, workerPid（未起動なら null）, indexBytes を付ける。release は終了確認後の値。reason は通常 null、退避時は下記の理由。失敗・partial が優先。
 
 ## 保持と鮮度
 
 1. 親は初期状態 Empty。最初の問い合わせで子を1個だけ起動。off は走査結果を受け取って子の終了確認後に応答。idle/keep は走査と選抜を同時に行い全域の索引を構築。完全成功時のみ Ready とし source=build。partial は保持せず scan。
-2. Ready は同じ世代を再生し hit。自動変更検知なし。結果は走査時点の観測で、走査中の変更もあり得る。編集後や存在確認には fresh=true を指定する。旧子を終了してから再構築し、失敗時に古い結果は返さない。CLI 単発は常に再走査。
+2. Ready は要求ごとに下記の変更ジャーナルを確認し、変更がなければ同じ世代を再生して hit、あれば差分だけ読み直して update。確認できないボリュームでは hit / upToDate=false で、編集後や存在確認には fresh=true を指定する。fresh は旧子を終了してから再構築し、失敗時に古い結果は返さない。CLI 単発は常に再走査。
 3. budget-mib は既定64、16〜512、idle-sec は idle 限定で既定60、5〜3600。off への予算指定は拒否。固定長ブロックで追加し、確保済みスロット1個48 B、ブロック64 B、保持文字列ごとに 32 + 2×UTF-16長 を8 B境界に切上げて事前加算。超過する追加は行わず、索引参照を破棄、同じ走査を最後まで続け scan / budget、子を終了。以降その接続では再構築を抑止し、release または fresh で再試行。status にも budget を表示する。
 4. 親が利用可能物理メモリを起動前、待機中5秒ごと、応答時に確認。512 MiB 未満または取得失敗なら保持を止める。待機中は即終了。要求中は中断せず応答後に解放。低下中の新規要求は off 相当、reason=pressure、回復後は再構築可能。応答後に解放した場合はその結果の世代を返し、次の status は0。これは保持の抑制で、走査自体の OOM 保証ではない。
 5. idle の期限は検索応答後から測り、status は延長しない。要求受付とタイマーを直列化し、検索中に期限で終了させない。release は冪等。EOF、親終了、子異常も処理。子の stdin 閉鎖で終了、親側は通常終了を2秒待って残存時は自分の子だけ終了して待機。子異常は worker_error、次の要求で復帰。親の異常終了時は子もパイプ切断を監視して走査を打ち切る。
+
+### 変更ジャーナルによる更新
+
+- 対象はローカル NTFS で USN ジャーナルが有効な場合。ボリュームを FILE_TRAVERSE で開き、FSCTL_READ_UNPRIVILEGED_USN_JOURNAL で読む。管理者権限は不要。ハンドルは要求ごとに閉じる。この読み方ではファイル名が空なので、親ディレクトリの参照番号だけを使い、内容は必ずディスクから読み直す。
+- 索引は列挙したディレクトリごとに、パス、参照番号、適用した .gitignore 規則、項目の範囲を持つ。予算には1ディレクトリ200 B と .gitignore 本文を加算する。参照番号は列挙と同じハンドルから取る。
+- ジャーナル位置はディスクを読む前に取得する。走査中の変更は次の要求で再度検出する。
+- 記録の親が索引内にあれば、そのディレクトリを読み直す。索引内のディレクトリ自身の記録（改名、移動、削除など）があれば、同じパスが別物になり得るため配下も読み直す。.gitignore か .git の有無が変われば、規則が変わる範囲を読み直す。除外したディレクトリの中の変更は無視する。
+- 次の場合は全体を再構築して build を返す: ジャーナルの一巡・作り直し・読取失敗、root 自身の変化、root より上のパスか規則の変化、root がリポジトリかどうかの変化、読めないディレクトリの出現、予算超過。
+- bytes はディレクトリ項目の値。書込み中のファイルや、別名のハードリンクから書き込んだファイルでは、単発走査と同じく古い値になり得る。
 
 ## ディスク掃除用の追加機能
 

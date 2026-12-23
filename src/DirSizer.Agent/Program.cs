@@ -33,6 +33,7 @@ internal static class Program
                     IgnoreSelfTests.Run();
                     QuerySelfTests.Run();
                     CacheSelfTests.Run();
+                    IndexedTreeSelfTests.Run();
                     SessionSelfTests.Run();
                     UsageProbeSelfTests.Run();
                     UsageAggregateSelfTests.Run();

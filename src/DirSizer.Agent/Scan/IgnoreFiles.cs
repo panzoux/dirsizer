@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace DirSizer.Agent;
 
 internal static class IgnoreFiles
@@ -26,7 +28,9 @@ internal static class IgnoreFiles
 
     // Rules from the .gitignore files between the enclosing repository and the scan root. Null when the root is not
     // inside a repository, or is one itself: the scan finds that out while listing it.
-    internal static IgnoreRules? FindOuterRules(string extendedRoot, Func<string, bool> isRepository, Func<string, string?> read)
+    // signature receives everything the rules depend on.
+    internal static IgnoreRules? FindOuterRules(string extendedRoot, Func<string, bool> isRepository, Func<string, string?> read,
+        StringBuilder? signature = null)
     {
         if (isRepository(extendedRoot)) return null;
 
@@ -41,13 +45,19 @@ internal static class IgnoreFiles
 
         IgnoreRules rules = IgnoreRules.Repository;
         while (directories.TryPop(out string? current))
+        {
+            signature?.Append(current).Append('\0');
             if (read(Join(current, FileName)) is string text)
+            {
+                signature?.Append(text).Append('\0');
                 rules = rules.Add(text, prefix: extendedRoot[current.Length..].Trim('\\').Replace('\\', '/'));
+            }
+        }
         return rules;
     }
 
     // Extended drive paths only (\\?\C:\...), which root validation guarantees.
-    private static string? Parent(string extendedDirectory)
+    internal static string? Parent(string extendedDirectory)
     {
         const int driveRootLength = 7;
         if (extendedDirectory.Length <= driveRootLength) return null;

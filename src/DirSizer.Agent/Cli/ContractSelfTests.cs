@@ -115,7 +115,7 @@ internal static class ContractSelfTests
             && root.GetProperty("skipped").GetInt32() == 0 && root.GetProperty("source").GetString() == "scan"
             && root.GetProperty("generation").GetInt64() == 0 && root.GetProperty("ageMs").GetInt64() == 0
             && root.GetProperty("reason").ValueKind == JsonValueKind.Null && root.GetProperty("excluded").GetInt64() == 0
-            && root.GetProperty("notice").ValueKind == JsonValueKind.Null, "response fields");
+            && root.GetProperty("notice").ValueKind == JsonValueKind.Null && root.GetProperty("upToDate").GetBoolean(), "response fields");
         JsonElement items = root.GetProperty("items");
         Check(items[0].GetProperty("path").GetString() == "src/日本.cs" && items[0].GetProperty("bytes").GetInt64() == 0
             && !items[0].TryGetProperty("files", out _) && items[1].GetProperty("files").GetInt64() == 1, "response item fields");
@@ -129,7 +129,7 @@ internal static class ContractSelfTests
         Response invalid = Response.Failure(2, "invalid_request");
         Check(invalid.Code == 2 && invalid.Reason == "invalid_request" && invalid.Source == "none"
             && invalid.Items.Length == 0 && invalid.Matched == 0 && !invalid.Truncated && invalid.Skipped == 0
-            && invalid.Generation == 0 && invalid.AgeMs == 0, "invalid request envelope");
+            && invalid.Generation == 0 && invalid.AgeMs == 0 && !invalid.UpToDate, "invalid request envelope");
     }
 
     private static Request ReadRequest(string json) =>

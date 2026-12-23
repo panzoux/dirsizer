@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Fixture', 'Cli', 'Session')][string]$Mode = 'Fixture',
+    [ValidateSet('Fixture', 'Cli', 'Session', 'Refresh')][string]$Mode = 'Fixture',
     [string]$Exe
 )
 $ErrorActionPreference = 'Stop'
@@ -92,7 +92,7 @@ function ConvertTo-Canonical($Value) {
 }
 
 function Assert-Response($Actual, $Expected, [string]$Source = 'scan', $Reason = $null) {
-    $required = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason','excluded','notice')
+    $required = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason','excluded','notice','upToDate')
     $names = @($Actual.Keys)
     if ($names.Count -ne $required.Count -or @($names | Where-Object { $_ -cnotin $required }).Count -ne 0 -or @($required | Where-Object { $_ -cnotin $names }).Count -ne 0) { throw "Unexpected response field names: $($names -join ', ')" }
     foreach ($key in @('code','matched','skipped','v','generation','ageMs','excluded')) {
@@ -102,7 +102,7 @@ function Assert-Response($Actual, $Expected, [string]$Source = 'scan', $Reason =
         $a = ConvertTo-Canonical $Actual[$key]; $e = ConvertTo-Canonical $Expected[$key]
         if ($a -cne $e) { throw "Response '$key' mismatch. expected=$e actual=$a" }
     }
-    if ($Actual.v -ne 1 -or $Actual.source -cne $Source -or $Actual.generation -ne 0 -or $Actual.ageMs -ne 0 -or $Actual.reason -cne $Reason) { throw 'Unexpected response metadata.' }
+    if ($Actual.v -ne 1 -or $Actual.source -cne $Source -or $Actual.generation -ne 0 -or $Actual.ageMs -ne 0 -or $Actual.reason -cne $Reason -or $Actual.upToDate -isnot [bool] -or $Actual.upToDate -ne ($Source -cne 'none')) { throw 'Unexpected response metadata.' }
 }
 
 function Assert-Failure($Run, [int]$Code, [string]$Reason) {
@@ -250,26 +250,23 @@ function Assert-SessionKeep([string]$Exe, [string]$Root) {
         $single=Invoke-Agent $Exe @('find','*.cs','--root',$Root)
         if ((ConvertTo-Canonical $a.items) -cne (ConvertTo-Canonical (Read-JsonLine $single.Bytes).items)) { throw 'keep find differs from single-shot find.' }
         [IO.File]::WriteAllText((Join-Path $Root 'new.cs'),'new')
-        $stale=Send-SessionLine $p (New-SessionFind '*.cs')
-        Assert-RetentionResponse $stale 'hit' 1 'stale addition query'
-        if ($stale.source -cne 'hit' -or $stale.matched -ne 4) { throw 'kept index unexpectedly observed addition.' }
+        $added=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $added 'update' 2 'addition'
+        if ($added.matched -ne 5 -or -not $added.upToDate) { throw 'kept index did not follow an addition.' }
         $fresh=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
-        Assert-RetentionResponse $fresh 'build' 2 'fresh addition'
-        if ($fresh.source -cne 'build' -or $fresh.generation -ne 2 -or $fresh.matched -ne 5) { throw 'fresh addition did not rebuild.' }
+        Assert-RetentionResponse $fresh 'build' 3 'fresh'
+        if ((ConvertTo-Canonical $fresh.items) -cne (ConvertTo-Canonical $added.items)) { throw 'fresh differs from the updated index.' }
         [IO.File]::Delete((Join-Path $Root 'new.cs'))
-        $staleDelete=Send-SessionLine $p (New-SessionFind '*.cs')
-        Assert-RetentionResponse $staleDelete 'hit' 2 'stale deletion query'
-        if ($staleDelete.source -cne 'hit' -or $staleDelete.items.path -notcontains 'new.cs') { throw 'kept index unexpectedly observed deletion.' }
-        $fresh=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
-        Assert-RetentionResponse $fresh 'build' 3 'fresh deletion'
-        if ($fresh.generation -ne 3 -or $fresh.matched -ne 4) { throw 'fresh deletion did not rebuild.' }
+        $deleted=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $deleted 'update' 4 'deletion'
+        if ($deleted.matched -ne 4 -or $deleted.items.path -contains 'new.cs') { throw 'kept index did not follow a deletion.' }
         [IO.File]::Move((Join-Path $Root 'src2/Z.cs'),(Join-Path $Root 'src2/R.cs'))
-        $old=Send-SessionLine $p (New-SessionFind '*.cs')
-        Assert-RetentionResponse $old 'hit' 3 'stale rename query'
-        if ($old.source -cne 'hit' -or $old.items.path -notcontains 'src2/Z.cs') { throw 'kept index did not retain pre-rename result.' }
-        $new=Send-SessionLine $p (New-SessionFind '*.cs' $null $true)
-        Assert-RetentionResponse $new 'build' 4 'fresh rename'
-        if ($new.generation -ne 4 -or $new.items.path -contains 'src2/Z.cs' -or $new.items.path -notcontains 'src2/R.cs') { throw 'fresh rename did not update results.' }
+        $renamed=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $renamed 'update' 5 'rename'
+        if ($renamed.items.path -contains 'src2/Z.cs' -or $renamed.items.path -notcontains 'src2/R.cs') { throw 'kept index did not follow a rename.' }
+        $same=Send-SessionLine $p (New-SessionFind '*.cs')
+        Assert-RetentionResponse $same 'hit' 5 'unchanged'
+        if (-not $same.upToDate) { throw 'an unchanged tree was not confirmed by the change journal.' }
         [IO.File]::Move((Join-Path $Root 'src2/R.cs'),(Join-Path $Root 'src2/Z.cs'))
         $tracked = Get-SessionWorkerHandle $p 'release'
         try {
@@ -289,8 +286,76 @@ function Assert-SessionKeep([string]$Exe, [string]$Root) {
             $tracked.Dispose()
         }
         $again=Send-SessionLine $p (New-SessionFind '*.cs')
-        Assert-RetentionResponse $again 'build' 5 'post-release rebuild'
+        Assert-RetentionResponse $again 'build' 6 'post-release rebuild'
     } finally { Stop-AgentSession $p; $p.Dispose() }
+}
+# Random changes on a real NTFS tree. After each round the kept index must equal a separate one-shot scan.
+function Assert-SessionRefresh([string]$Exe, [int]$Seconds = 35) {
+    $base = Join-Path $artifactRoot ('dirsizer-agent-refresh-' + [guid]::NewGuid().ToString('N'))
+    $root = Join-Path $base 'root'; $outside = Join-Path $base 'outside'
+    $seed = [Environment]::TickCount -band 0xFFFF
+    $random = [Random]::new($seed)
+    # Never walk through the junctions that the test creates.
+    $real = [IO.EnumerationOptions]@{ RecurseSubdirectories=$true; AttributesToSkip=[IO.FileAttributes]::ReparsePoint }
+    $sources = @{ update=0; hit=0; build=0 }; $rounds = 0
+    try {
+        [void][IO.Directory]::CreateDirectory($root); [void][IO.Directory]::CreateDirectory($outside)
+        [void][IO.Directory]::CreateDirectory((Join-Path $root '.git'))
+        foreach ($i in 1..60) {
+            $path = Join-Path $root "d$($i % 5)/e$($i % 3)/f$i.txt"
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, 'x' * $i)
+        }
+        $p = Start-AgentSession $Exe $root 'keep'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            while ($rounds -lt 80 -and $clock.Elapsed.TotalSeconds -lt $Seconds) {
+                foreach ($change in 1..$random.Next(1, 5)) {
+                    $dirs = @($root) + @([IO.Directory]::GetDirectories($root, '*', $real) | Where-Object { $_ -notmatch '\\\.git' })
+                    $files = @([IO.Directory]::GetFiles($root, '*', $real))
+                    $dir = $dirs[$random.Next($dirs.Count)]; $name = 'n' + $random.Next(12)
+                    $target = Join-Path $dir $name
+                    $free = -not (Test-Path -LiteralPath $target)
+                    $file = if ($files.Count) { $files[$random.Next($files.Count)] }
+                    $moving = $dirs[$random.Next($dirs.Count)]
+                    $canMove = $free -and $moving -ne $root -and -not ($dir + '\').StartsWith($moving + '\', [StringComparison]::OrdinalIgnoreCase)
+                    switch ($random.Next(10)) {
+                        0 { if ($free) { [IO.File]::WriteAllText($target, 'new') } }
+                        1 { if ($free) { [void][IO.Directory]::CreateDirectory((Join-Path $target 'sub')); [IO.File]::WriteAllText((Join-Path $target 'sub/a.txt'), 'a') } }
+                        2 { if ($file) { [IO.File]::AppendAllText($file, 'more') } }
+                        3 { if ($file -and $files.Count -gt 20) { [IO.File]::Delete($file) } }
+                        4 { if ($file -and $free) { [IO.File]::Move($file, $target) } }
+                        5 { if ($canMove) { [IO.Directory]::Move($moving, $target) } }
+                        6 { if ($moving -ne $root -and $files.Count -gt 40) { [IO.Directory]::Delete($moving, $true) } }
+                        7 { [IO.File]::WriteAllText((Join-Path $dir '.gitignore'), @('n1','*.txt','!n2',"e1/`nn3",'','/sub')[$random.Next(6)]) }
+                        8 { # Leave the tree and come back under another name.
+                            if ($canMove) { $away = Join-Path $outside $name; [IO.Directory]::Move($moving, $away); [IO.File]::WriteAllText((Join-Path $away 'away.cs'), 'y'); [IO.Directory]::Move($away, $target) } }
+                        9 { if ($free) { [void](New-Item -ItemType Junction -Path $target -Target $outside); if ($random.Next(2)) { [IO.Directory]::Delete($target) } } }
+                    }
+                }
+                $rounds++
+                foreach ($query in @{ Line='{"op":"find","name":"*","limit":200}'; Args=@('find','*','--limit','200') },
+                                   @{ Line='{"op":"map","depth":8,"limit":200}'; Args=@('map','--depth','8','--limit','200') }) {
+                    $kept = Send-SessionLine $p $query.Line
+                    if ($kept.reason -ceq 'pressure') { throw "BLOCKED_PRESSURE: refresh round $rounds." }
+                    $single = Read-JsonLine (Invoke-Agent $Exe ($query.Args + @('--root', $root))).Bytes
+                    foreach ($key in 'code','items','matched','excluded','truncated') {
+                        if ((ConvertTo-Canonical $kept[$key]) -cne (ConvertTo-Canonical $single[$key])) { throw "Refresh differs from a full scan in '$key' (seed $seed, round $rounds, $($kept.source))." }
+                    }
+                    if (-not $kept.upToDate) { throw 'A kept result was not verified by the change journal.' }
+                    $sources[$kept.source]++
+                }
+            }
+        } finally { Stop-AgentSession $p; $p.Dispose() }
+        if ($rounds -lt 10 -or $sources.update -lt $rounds / 2) { throw "Too few incremental updates to be meaningful: $rounds rounds, $($sources | ConvertTo-Json -Compress)" }
+        Write-Output "PASS: $rounds random rounds equal a full scan (seed $seed, update $($sources.update), hit $($sources.hit), build $($sources.build))"
+    } finally {
+        if ([IO.Directory]::Exists($root)) {
+            foreach ($link in [IO.Directory]::GetDirectories($root, '*', [IO.EnumerationOptions]@{ RecurseSubdirectories=$true; AttributesToSkip=0 })) {
+                if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link) }
+            }
+        }
+        Remove-OwnedDirectory $base $artifactRoot 'dirsizer-agent-refresh-'
+    }
 }
 function Assert-SessionValidation([string]$Exe, [string]$Root) {
     # Input error recovery is independent of retention pressure and is always exercised.
@@ -444,6 +509,7 @@ try {
     if ($Mode -eq 'Fixture') { $fixtureSummary | ConvertTo-Json -Compress; exit 0 }
     if (-not $Exe) { throw '-Exe is required for Cli or Session mode.' }
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    if ($Mode -eq 'Refresh') { Assert-SessionRefresh $Exe; exit 0 }
     if ($Mode -eq 'Session') {
         Assert-SessionOff $Exe $fixture
         Assert-SessionValidation $Exe $fixture

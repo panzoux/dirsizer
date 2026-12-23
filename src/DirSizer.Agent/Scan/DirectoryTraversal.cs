@@ -1,5 +1,7 @@
 namespace DirSizer.Agent;
 
+internal readonly record struct Listing(ReadResult Result, IgnoreRules? Rules, string? IgnoreText, bool IsRepository);
+
 // One traversal at a time. Relative directories are empty for the validated root or come from an emitted Entry.
 internal sealed class DirectoryTraversal(
     RootPath root, IDirectoryEnumerator enumerator, bool excludeDirectoryNames, CancellationToken stop,
@@ -40,6 +42,34 @@ internal sealed class DirectoryTraversal(
         }
     }
 
+    // Lists one directory with its ignore rules applied. Rules identical to those of the previous listing keep the same
+    // instance, which tells a caller that listings made with them below this directory are still valid.
+    internal Listing ListDirectory(string relativeDirectory, int depth, IgnoreRules? inherited, List<Entry> entries,
+        DirectoryRecord? previous = null)
+    {
+        _sawRepository = _sawIgnoreFile = false;
+        ReadResult result = ReadDirectory(relativeDirectory, depth, entries.Add);
+        if (readIgnoreFile is null) return new Listing(result, null, null, false);
+
+        // A nested repository does not inherit the rules around it.
+        bool isRepository = _sawRepository;
+        IgnoreRules? rules = isRepository ? IgnoreRules.Repository : inherited;
+        string? text = _sawIgnoreFile && rules is not null
+            ? readIgnoreFile(string.Concat(GetExtendedPath(relativeDirectory), "\\", IgnoreFiles.FileName))
+            : null;
+        if (previous is not null && previous.IsRepository == isRepository && previous.IgnoreText == text
+            && (isRepository || ReferenceEquals(previous.Inherited, inherited)))
+            rules = previous.Rules;
+        else if (text is not null)
+            rules = rules!.Add(text, relativeDirectory);
+
+        if (rules is not null)
+            for (int i = 0; i < entries.Count; i++)
+                if (!entries[i].Excluded && rules.IsIgnored(entries[i].RelativePath, entries[i].IsDirectory))
+                    entries[i] = entries[i] with { Excluded = true };
+        return new Listing(result, rules, text, isRepository);
+    }
+
     internal ScanReport VisitTree(string relativeDirectory, int depth, Action<Entry> accept, string under = ".")
     {
         var pending = new Stack<(string RelativePath, int Depth, IgnoreRules? Rules)>();
@@ -59,25 +89,24 @@ internal sealed class DirectoryTraversal(
         while (pending.TryPop(out var directory))
         {
             childDepth = directory.Depth + 1;
-            _sawRepository = _sawIgnoreFile = false;
-            ReadResult result = ReadDirectory(directory.RelativePath, directory.Depth, receive);
-            if (directory.Depth == 0 && result.Outcome != ReadOutcome.Complete)
-                return new ScanReport(0, "root_unreadable");
-            if (held is null) continue;
+            if (held is null)
+            {
+                ReadResult result = ReadDirectory(directory.RelativePath, directory.Depth, receive);
+                if (directory.Depth == 0 && result.Outcome != ReadOutcome.Complete)
+                    return new ScanReport(0, "root_unreadable");
+                continue;
+            }
 
-            // A nested repository does not inherit the rules around it.
-            rules = _sawRepository ? IgnoreRules.Repository : directory.Rules;
-            if (_sawIgnoreFile && rules is not null
-                && readIgnoreFile!(string.Concat(GetExtendedPath(directory.RelativePath), "\\", IgnoreFiles.FileName)) is string text)
-                rules = rules.Add(text, directory.RelativePath);
+            held.Clear();
+            Listing listing = ListDirectory(directory.RelativePath, directory.Depth, directory.Rules, held);
+            if (directory.Depth == 0 && listing.Result.Outcome != ReadOutcome.Complete)
+                return new ScanReport(0, "root_unreadable");
+            rules = listing.Rules;
             foreach (Entry entry in held)
             {
                 stop.ThrowIfCancellationRequested();
-                AcceptAndQueue(!entry.Excluded && rules is not null && rules.IsIgnored(entry.RelativePath, entry.IsDirectory)
-                    ? entry with { Excluded = true }
-                    : entry);
+                AcceptAndQueue(entry);
             }
-            held.Clear();
         }
         return new ScanReport(Skipped, null);
     }
