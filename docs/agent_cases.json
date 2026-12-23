@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "files": {
+    "README.md": 3,
+    "src/A.cs": 0,
+    "src/b.cs": 2,
+    "src/sub/日本.cs": 5,
+    "src/sub/deep/x.txt": 4,
+    "src/obj/ignore.cs": 7,
+    "src2/Z.cs": 1,
+    ".git/g.cs": 1,
+    "bin/i.cs": 1,
+    "dist/d.cs": 1,
+    "node_modules/n.cs": 1,
+    "artifacts/a.cs": 1
+  },
+  "emptyDirs": [
+    "empty"
+  ],
+  "cases": [
+    {
+      "request": {
+        "op": "find",
+        "name": "*.CS",
+        "under": "src",
+        "limit": 2
+      },
+      "expected": {
+        "code": 0,
+        "matched": 3,
+        "truncated": true,
+        "skipped": 0,
+        "items": [
+          {
+            "path": "src/A.cs",
+            "bytes": 0
+          },
+          {
+            "path": "src/b.cs",
+            "bytes": 2
+          }
+        ],
+        "excluded": 1,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs",
+        "pathFilter": "src/**/*.cs"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 3,
+        "truncated": false,
+        "skipped": 0,
+        "items": [
+          {
+            "path": "src/A.cs",
+            "bytes": 0
+          },
+          {
+            "path": "src/b.cs",
+            "bytes": 2
+          },
+          {
+            "path": "src/sub/日本.cs",
+            "bytes": 5
+          }
+        ],
+        "excluded": 6,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "map",
+        "depth": 1
+      },
+      "expected": {
+        "code": 0,
+        "matched": 3,
+        "truncated": false,
+        "skipped": 0,
+        "items": [
+          {
+            "path": "empty",
+            "files": 0,
+            "bytes": 0
+          },
+          {
+            "path": "src",
+            "files": 2,
+            "bytes": 2
+          },
+          {
+            "path": "src2",
+            "files": 1,
+            "bytes": 1
+          }
+        ],
+        "excluded": 6,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "map",
+        "under": "src",
+        "depth": 2
+      },
+      "expected": {
+        "code": 0,
+        "matched": 2,
+        "truncated": false,
+        "skipped": 0,
+        "items": [
+          {
+            "path": "src/sub",
+            "files": 1,
+            "bytes": 5
+          },
+          {
+            "path": "src/sub/deep",
+            "files": 1,
+            "bytes": 4
+          }
+        ],
+        "excluded": 1,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 4,
+        "truncated": false,
+        "skipped": 0,
+        "items": [
+          {
+            "path": "src/A.cs",
+            "bytes": 0
+          },
+          {
+            "path": "src/b.cs",
+            "bytes": 2
+          },
+          {
+            "path": "src/sub/日本.cs",
+            "bytes": 5
+          },
+          {
+            "path": "src2/Z.cs",
+            "bytes": 1
+          }
+        ],
+        "excluded": 6,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.dll"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 0,
+        "truncated": false,
+        "skipped": 0,
+        "items": [],
+        "excluded": 6,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs",
+        "under": "bin"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 0,
+        "truncated": false,
+        "skipped": 0,
+        "items": [],
+        "excluded": 0,
+        "notice": "under_excluded"
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs",
+        "under": "missing"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 0,
+        "truncated": false,
+        "skipped": 0,
+        "items": [],
+        "excluded": 0,
+        "notice": "under_not_found"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "op": "find",
+      "name": "*",
+      "under": "../outside"
+    },
+    {
+      "op": "map",
+      "depth": 0
+    },
+    {
+      "op": "find",
+      "name": "*",
+      "limit": 201
+    },
+    {
+      "op": "find",
+      "name": "src/*"
+    },
+    {
+      "op": "map",
+      "root": "C:/"
+    }
+  ]
+}

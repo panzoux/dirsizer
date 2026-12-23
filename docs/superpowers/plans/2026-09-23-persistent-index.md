@@ -60,7 +60,7 @@ for the user.
 
 ## Ground rules for the executing agent
 
-- Run commands with the **PowerShell tool** from `C:\Users\user\source\repos\panzoux\dirsizer`. Create and edit files
+- Run commands with the **PowerShell tool** from `<repo>`. Create and edit files
   with Write/Edit.
 - Branch first: `git checkout -b feature/persistent-index`. Never push unless asked. Commit messages end with the
   attribution line from the session's instructions.

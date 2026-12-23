@@ -11,27 +11,22 @@ static class UnifiedOutput
         }
         else
         {
-            output.WriteLine($"Showing up to {options.Top} largest directories by logical size");
-            if (options.Files) output.WriteLine($"Showing up to {options.Top} largest files by logical size");
-            output.WriteLine();
-            output.WriteLine($"Directories (largest {options.Top})");
-            output.WriteLine("Size\tPath");
-            foreach (var item in result.Directories) output.WriteLine($"{item.Size,12:N0}\t{item.Path}");
+            if (options.Dirs)
+            {
+                output.WriteLine($"Directories (largest {options.Top} by logical size)");
+                output.WriteLine("Size\tPath");
+                foreach (var item in result.Directories) output.WriteLine($"{item.Size,12:N0}\t{item.Path}");
+                output.WriteLine();
+            }
             if (options.Files)
             {
-                output.WriteLine();
                 output.WriteLine($"Files (largest {options.Top})");
                 output.WriteLine("Size\tPath");
                 foreach (var item in result.Files) output.WriteLine($"{item.Size,12:N0}\t{item.Path}");
+                output.WriteLine();
             }
-            output.WriteLine();
             output.WriteLine("Summary");
-            // strategy and the scanned path first (what ran, on what); directories_scanned/unreadable grouped
-            // together (unreadable counts directories -- for the filesystem strategy always; for mft/fsctl the
-            // closest analogue, MFT records that could not be read/parsed -- see UnifiedScanResult's own doc
-            // comment); no separate byte total, since it always equals the root's own size, already shown above
-            // in the Directories table.
-            output.WriteLine($"strategy={result.Strategy} path={result.Volume} directories_scanned={result.DirectoriesScanned} unreadable={result.Unreadable} files={result.FileCount}");
+            output.WriteLine($"strategy={result.Strategy} path={result.Volume} directories_scanned={result.DirectoriesScanned} unreadable={result.Unreadable} files={result.FileCount} bytes={result.Root.Size}");
         }
         if (result.Unreadable > 0)
         {

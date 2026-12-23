@@ -18,7 +18,7 @@ sealed class FsctlStrategy : IScanStrategy
             throw new StrategyUnavailableException("fsctl", cause);
         }
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var result = new Scanner(Options.From(drive, options.Top, options.Files, options.Dirs)).Run();
+        var result = new Scanner(Options.From(drive, options)).Run();
         return ScanResultAdapter.Adapt(result, "fsctl", options.Top, started.Elapsed.TotalMilliseconds);
     }
 }

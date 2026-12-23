@@ -22,7 +22,7 @@ and catches only that exception type.
 ## Ground rules for the executing agent
 
 - Run every command with the **PowerShell tool** from the repository root
-  (`C:\Users\user\source\repos\panzoux\dirsizer`), never Bash. Create/edit files with Write/Edit, never shell
+  (`<repo>`), never Bash. Create/edit files with Write/Edit, never shell
   heredocs.
 - Work on **`master`** directly is not this plan's call to make — **create a branch first**:
   `git checkout -b feature/unified-scan-strategy` before Task 1's first commit. Never push unasked.

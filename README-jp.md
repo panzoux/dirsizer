@@ -20,14 +20,14 @@ DirSizer は、同じ実装から構築された 6 つの独立した実行フ�
 
 | ツール | 用途 | 備考 |
 | --- | --- | --- |
-| `dirsizer.exe` | **通常はこちらを使用。** パスに最適な方式を自動選択 | オプションに実装方式を指定するものはありません。下の「dirsizer.exe（統合エントリポイント）」と [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）を参照してください。 |
+| `dirsizer.exe` | **通常はこちらを使用。** パスに最適な方式を自動選択 | `--mft` で MFT を必須にできます。下の「dirsizer.exe（統合エントリポイント）」と [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）を参照してください。 |
 | `dirsizer-fs.exe` | **任意の**ファイルシステムのフォルダーサイズスキャン（管理者権限不要） | `FindFirstFileExW` で複数スレッドを使ってディレクトリ一覧を読み取り、個々のファイルは開きません。NTFS では `dirsizer-mft` より遅く、合計値も NTFS 向けツールとは仕様上異なります。下の「dirsizer-fs.exe」節と [docs/design_fs.md](docs/design_fs.md)（英語）を参照してください。 |
 | `dirsizer-mft.exe` | 高速フォルダーサイズスキャン | **【実験的機能】** `$MFT` を大容量ブロック単位で直接読み込みます。検証環境では `dirsizer-fsctl` より約 1.4 倍高速に動作しました。`dirsizer-bulk.exe` から改称（実装は同一）。 |
 | `dirsizer-fsctl.exe` | 同上のフォルダーサイズスキャン | `FSCTL_GET_NTFS_FILE_RECORD` を使用するリファレンス実装です。`dirsizer-mft` の動作検証、ベンチマーク、または安全性を重視する環境で使用します。 |
 | `dirsizer-inspect.exe` | NTFS `$MFT` 内部構造の解析 | 開発・調査用ツール。単一レコードの属性解析、`$MFT` エクステント、スロット数の確認、Raw 読み込みと FSCTL の比較などを行います（サイズ集計機能はありません）。 |
 | `dirsizer-index.exe` | **【実験的機能】** ボリュームごとに保存したインデックスによる繰り返し分析 | 初回は `$MFT` 全体をスキャンし、以降は USN ジャーナルに記録されたレコードだけを読み直します。ドライブ上の任意のディレクトリを指定できます。`--changes` で前回の実行から縮小・増加したディレクトリを一覧表示します。[docs/design_index.md](docs/design_index.md)（英語）を参照してください。 |
 
-`dirsizer-mft` と `dirsizer-fsctl` は同じコマンドラインオプションを受け付け、同一の結果を出力します。`dirsizer-fs.exe` は独自のオプション（`--workers`、`--strict`、`--enumerator`）を持ちます。`dirsizer.exe` はどのツールよりも小さいオプション集合です（実装方式を指定するオプションはありません）。詳細なオプションは各コマンドの `--help` で確認できます（`dirsizer-inspect --help` が最も詳細です）。
+`dirsizer-mft` と `dirsizer-fsctl` は同じコマンドラインオプションを受け付け、同一の結果を出力します。`dirsizer-fs.exe` は独自のオプション（`--workers`、`--strict`、`--enumerator`）を持ちます。詳細なオプションは各コマンドの `--help` で確認できます（`dirsizer-inspect --help` が最も詳細です）。
 
 ### 管理者権限（昇格）について
 
@@ -147,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 ## 使い方
 
-通常は `dirsizer.exe` を実行するだけです。管理者権限は不要で、オプションに実装方式を指定するものはありません:
+通常は `dirsizer.exe` を実行するだけです。自動選択では管理者権限は不要です。
 
 ```powershell
 .\dirsizer.exe C:\Users
@@ -173,6 +173,72 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 スキャン中の進捗状況は `stderr`（標準エラー出力）に `current/estimated (percent%)` の形式で 1 行更新表示されます。そのため、`stdout`（標準出力）を汚すことなく、リダイレクトによる JSON 保存やパイプ処理を安全に行うことができます。
 
+## dirsizer-agent usage
+
+`usage` は、ディスク使用量を調べるための単発・読み取り専用コマンドです。ローカル NTFS ドライブのルートより下にあるディレクトリを走査し、結果を JSON 1 行で返します。
+
+```powershell
+dotnet publish src\DirSizer.Agent\DirSizer.Agent.csproj -c Release -r win-x64
+$agent = '.\artifacts\publish\DirSizer.Agent\release_win-x64\dirsizer-agent.exe'
+& $agent usage --root . --sort allocated --limit 20
+& $agent usage --root .\artifacts --sort logical
+```
+
+各行は直下ディレクトリとその全子孫を集計します。指定ルート直下のファイルは `.` 行にまとめます。既定の並び順は割り当てバイト数の降順です。表示行数を制限しても、全体の合計は走査範囲全体を対象とします。`.git`、`obj`、`artifacts` なども走査に含め、再解析ポイントは除外し、NTFS の無名データストリームを集計します。終了コード 3 は部分結果を表し、`unknownFiles` は割り当て量を確定できなかったパス数です。
+
+論理バイト数はハードリンクの名前ごとに数えます。割り当てバイト数は各行内と全体でそれぞれ同じファイルを 1 回だけ数えるため、行の合計が全体の割り当て量を超えることがあります。`sharedBytes` は複数のハードリンクを持つファイルの割り当て量で、走査範囲外のリンクも考慮します。削除で実際に空く容量は、残るリンクやファイルシステムの状態によって変わります。[usage 設計](docs/design_usage.md)
+
+### 単発検索とセッション
+
+リポジトリのルートで、同じ `$agent` を使ってファイル名で検索したり、指定した深さまでディレクトリを一覧にしたりできます。各コマンドは指定ルートを走査し、結果を JSON 1 行で返します。
+
+```powershell
+& $agent find '*.cs' --root . --limit 30
+& $agent map --root . --depth 2 --limit 30
+```
+
+検索の応答には、`--under` の下で除外した項目数 `excluded` も含まれます。対象は、名前が `.git`、`bin`、`obj`、`node_modules`、`artifacts`、`dist` のディレクトリと、`.gitignore` で無視されるファイル・ディレクトリです。0 でなければ、一致が 0 件でもファイルが存在しないとは限りません。`notice` は、`--under` が除外ディレクトリ自身かその中なら `under_excluded`、見つからなければ `under_not_found`、それ以外は `null` です。除外ディレクトリの中を検索するには `--root` に指定します。中のファイル自体も無視の規則に一致する場合は `--gitignore off` を付けてください。単発検索とキャッシュなしの検索では、`--under` までの経路とその下だけを開きます。
+
+Git リポジトリの中では、`find` と `map` は `.gitignore` に従い、無視されるディレクトリを開きません。ripgrep と同じく、追跡済みのファイルでも規則に一致すれば除外します。`.git/info/exclude` と全体設定の除外ファイルは読みません。無視されるファイルも含めるには `--gitignore off` を指定します。`serve` では起動時に指定します。
+
+`serve` は標準入力から JSON を 1 行ずつ受け取り、要求ごとに標準出力へ JSON 1 行を返します（NDJSON）。走査ルートはセッションの開始時に固定されます。既定の `--cache off` は要求ごとに走査し、ワーカーを終了してから応答します。同じルートを繰り返し調べる場合は、`--cache idle` で索引をメモリに保持できます。次の PowerShell パイプラインは 1 つのセッションに要求を送り、完了すると標準入力を閉じます。
+
+```powershell
+@(
+    '{"op":"find","name":"*.cs","limit":30}'
+    '{"op":"map","depth":2,"limit":30}'
+    '{"op":"find","name":"*.cs","limit":30,"fresh":true}'
+    '{"op":"release"}'
+) | & $agent serve --root . --cache idle
+```
+
+ローカルの NTFS ドライブでは、要求のたびに USN 変更ジャーナルを確認します（管理者権限は不要）。ルート以下に変更がなければ索引から応答し（`"source":"hit"`）、変更があればそのディレクトリだけを読み直します（`"source":"update"`）。変更を追えない場合は全体を再走査します（`"source":"build"`）。`"upToDate":true` は、要求時点のディスクの状態を反映していることを示します。ジャーナルを使えない環境のヒットは `"upToDate":false` になり、古い結果の可能性があります。その場合は `"fresh":true` を指定すると、索引を破棄して再走査します。`idle` では、既定で最後の検索応答から 60 秒後に索引を解放してワーカーを終了します。`{"op":"release"}` を送るとセッションを開いたまますぐに解放できます。標準入力を閉じる（EOF）と、解放してセッションも終了します。
+
+利用可能な物理メモリが 512 MiB 未満、またはその量を取得できない場合は、索引を解放し、メモリが回復するまで走査で応答します（該当時は `"reason":"pressure"`）。要求の処理中にメモリ不足を検出した場合は、応答後に索引を解放します。索引が予算（既定 64 MiB）を超えた場合は、そのまま走査を続けます（`"reason":"budget"`）。その後、`release` または `fresh` で索引の構築を再試行できるようになります。[Agent 設計](docs/design_agent.md)
+
+### AI クライアント用の MCP サーバー
+
+`mcp` は、同じ検索を Model Context Protocol（stdio）で AI クライアントに提供します。ツールは `find_files`、`project_map`、`cache_status`、`release_cache` の 4 つです。すべて読み取り専用で、`serve` と同じ JSON を返します。Claude Code の全プロジェクトで使うには、次のように登録します。
+
+```powershell
+claude mcp add --scope user dirsizer -- C:\Tools\dirsizer-agent.exe mcp --root .
+```
+
+AI アシスタントに[導入手順（英語）](docs/agent_setup.md)を渡して任せることもできます。`scripts\release-agent.ps1` は、実行ファイルとこの手順を含む ZIP を作成します。ほかのクライアントでは、同じコマンドと引数をそれぞれの設定に指定します。`--root .` は、クライアントがサーバーを起動したディレクトリです。プロジェクトと異なる場合は絶対パスを指定してください。オプションは `serve` と同じですが、`--cache` の既定は `idle` で、最後の検索から 60 秒後に索引を解放します。クライアントの使用中は Windows が実行ファイルをロックするので、`artifacts` の外にコピーしたものを登録してください。
+
+対応するプロトコルの版は 2026-07-28 です。`initialize` で始まるクライアントには 2025-11-25、2025-06-18、2024-11-05 で応答します。
+
+### キャッシュの実測
+
+Intel Core i5-7300U、RAM 8,082 MiB、Windows 10.0.19045 x64 の環境で Release Native AOT ビルドを使い、1 B のファイル 100,000 件（うち 10% が `.cs`）に対して、上限 30 件で `find '*.cs'` を実行しました。OS のファイルキャッシュが温まった状態で、初回を別に記録し、各条件で 30 回の反復を計時しました。計測範囲は要求の送信から応答の読み取りまでです。
+
+| `serve` の条件 | 中央値（ms） | p95（ms） |
+| --- | ---: | ---: |
+| `off` の走査 | 264.69 | 344.22 |
+| `keep` のキャッシュヒット | 9.66 | 14.09 |
+
+`idle` の索引構築は中央値で 295.95 ms でした。`idle` の構築と `keep` のキャッシュヒットの中央値を組み合わせると、`off` で走査を繰り返す場合との損益分岐は 2 回の要求と見積もれます。この損益分岐は今回の測定データと環境での値です。既定は `off` です。
+
 ## dirsizer.exe（統合エントリポイント）
 
 `dirsizer.exe` はパスに対して利用可能かつ検証済みの最良のスキャン方式を自動的に選びます。ユーザーはどの方式が動いたかを意識する必要はありません。設計の詳細: [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md)（英語）。
@@ -185,7 +251,11 @@ powershell -ExecutionPolicy Bypass -File scripts\release.ps1 `
 
 選択方針: NTFS のドライブルートで管理者トークンが利用可能な場合（昇格済みのコンソール）は `$MFT` を直接読み（`strategy=mft`、最速）、それが使えず `FSCTL_GET_NTFS_FILE_RECORD` は使える場合はそちらを使い（`strategy=fsctl`）、それ以外（非昇格コンソール、非 NTFS のファイルシステム、ドライブルート以外のパス。後者 2 つの方式は常にボリューム全体を読むため）はディレクトリ走査を行います（`strategy=filesystem`、`dirsizer-fs.exe` と同一）。この順序は現時点では未計測の既定方針であり（MFT と FSCTL は大きな NTFS ツリーでディレクトリ走査より速いと予想されますが、両者を直接比較した実測はまだありません）、保証ではありません。詳細は設計仕様の "Selection policy is a prior, not a measurement" を参照してください。
 
-オプション: `--top=N`、`--files`、`--dirs`、`--json`、`--strict`、`--benchmark`、`--workers N`（ファイルシステム方式のときのみ意味を持ちます）、`--self-test`、`-h` — どのオプションも実装方式を指定しないため、専用ツールのオプション集合より意図的に小さくなっています。特定の方式を使いたい場合は `dirsizer-fs.exe`、`dirsizer-mft.exe`、`dirsizer-fsctl.exe` を直接使ってください。`--json` は `statistics.performance.strategy`（`"mft"`、`"fsctl"`、`"filesystem"` のいずれか）と、方式間のフォールバックが発生した場合は `strategy_fallback`/`strategy_fallback_reason` を報告します。終了コード: 0 = 結果を出力、1 = エラー、3 = `--strict` 指定時にスキャンの一部が完了できなかった。
+既定では件数と論理バイト数を含むサマリーを表示します。`--dirs` と `--files` はそれぞれの上位表を有効にし、併用できます。JSON では未指定の順位表は空配列です。
+`--filter "*.dll"` はファイル名、`--path-filter "src/**"` は走査ルートからの相対パスに照合します。併用時は両方に一致するファイルを件数・容量・順位に反映します。大文字小文字は区別せず、区切りは `/` と `\` の両方を使えます。`*` と `?` は区切りをまたがず、単独の要素 `**` は任意の深さに一致します。NTFS 方式ではハードリンクの代表名を使用します。
+`--mft` は NTFS ドライブ全体の生 MFT 読み取りを必須にします。管理者権限がない場合などは終了コード 1 で終了します。ほかに `--top=N`、`--strict`、`--benchmark`、`--workers N`（通常走査のみ）、`--self-test` を指定できます。
+
+`--json` は `statistics.performance.strategy`（`"mft"`、`"fsctl"`、`"filesystem"` のいずれか）と、方式間のフォールバックが発生した場合は `strategy_fallback`/`strategy_fallback_reason` を報告します。終了コード: 0 = 結果を出力、1 = エラー、3 = `--strict` 指定時にスキャンの一部が完了できなかった。
 
 ## dirsizer-fs.exe（任意のファイルシステム、管理者権限不要）
 

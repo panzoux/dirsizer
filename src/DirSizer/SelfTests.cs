@@ -15,10 +15,11 @@ static class DirSizerSelfTests
             new("selector picks filesystem (Step 1, the only strategy)", ScanStrategySelectorPicksFileSystem),
             new("unified result matches FsScanner.Scan's own result at the substance level", UnifiedResultMatchesFileSystemScannerSubstance),
             new("--enumerator and other strategy-naming flags are rejected: not part of this CLI", UnifiedCliOptionsRejectsEnumeratorAndStrategyFlags),
+            new("filename and root-relative filters agree across scan engines", FilteredScans),
             new("options: defaults and the documented set are accepted", UnifiedCliOptionsAcceptsTheDocumentedSet),
             new("selector moves to the next strategy only on StrategyUnavailableException, nothing else", SelectorFallsBackOnlyOnStrategyUnavailable),
             new("selector tries two levels: mft unavailable, fsctl available", SelectorTriesTwoLevelsOfFallback),
-            new("text Summary line: strategy and path first, unreadable next to directories_scanned, no redundant bytes", TextSummaryLineIsOrderedAndHasNoRedundantBytes),
+            new("text Summary line: strategy and path first, unreadable next to directories_scanned, total bytes", TextSummaryIncludesBytes),
         };
 
         var failed = 0;
@@ -122,7 +123,7 @@ static class DirSizerSelfTests
         AssertEqual(@"C:\", defaults.Root, "path");
         AssertEqual(25, defaults.Top, "default top");
         AssertEqual(0, defaults.Workers, "default workers (automatic)");
-        Assert(defaults.Dirs && !defaults.Files && !defaults.Json && !defaults.Strict && !defaults.Benchmark, "default flags");
+        Assert(!defaults.Dirs && !defaults.Files && !defaults.Json && !defaults.Strict && !defaults.Benchmark, "default flags");
 
         var all = UnifiedCliOptions.Parse([@"D:\data", "--top=7", "--files", "--json", "--strict", "--benchmark", "--workers", "3"]);
         AssertEqual(7, all.Top, "--top=N");
@@ -192,7 +193,66 @@ static class DirSizerSelfTests
         AssertEqual("fsctl", result.Strategy, "the second strategy's result is used when the first is unavailable");
     }
 
-    static void TextSummaryLineIsOrderedAndHasNoRedundantBytes()
+    static void FilteredScans()
+    {
+        using var tree = new TempTree();
+        tree.MakeFile("root.dll", 800);
+        tree.MakeFile(@"src\x.DLL", 7);
+        tree.MakeFile(@"src\内\y.dll", 11);
+        tree.MakeFile(@"src\empty.dll", 0);
+        tree.MakeFile(@"src\内\ignore.txt", 900);
+        tree.MakeFile(@"outside\z.dll", 1000);
+
+        var records = new Dictionary<ulong, FileRecord>();
+        void Add(ulong id, ulong parent, string name, long size, bool directory = false)
+        {
+            records[id] = new FileRecord(new FileRef(id), 0, directory)
+                { Parent = new FileRef(parent), DisplayName = name, LogicalSize = size };
+        }
+        Add(5, 0, "", 0, true);
+        Add(10, 5, "src", 0, true);
+        Add(11, 10, "内", 0, true);
+        Add(12, 5, "outside", 0, true);
+        Add(20, 5, "root.dll", 800);
+        Add(21, 10, "x.DLL", 7);
+        Add(22, 11, "y.dll", 11);
+        Add(23, 10, "empty.dll", 0);
+        Add(24, 11, "ignore.txt", 900);
+        Add(25, 12, "z.dll", 1000);
+
+        foreach (var (path, bytes, count, largest) in new (string, long, long, long)[]
+        {
+            ("src/**", 18, 3, 11), (@"SRC\*.dll", 7, 2, 7), ("*.dll", 800, 1, 800),
+            ("**/**/?.dll", 1018, 3, 1000), ("**/src/**/*.dll", 18, 3, 11), ("absent/**", 0, 0, 0)
+        })
+        {
+            var options = UnifiedCliOptions.Parse([tree.Root, "--filter=*.Dll", "--path-filter", path, "--files", "--top=1", "--json"]).ToUnifiedScanOptions();
+            var fs = new FileSystemStrategy().Scan(tree.Root, options);
+            AssertEqual(bytes, fs.Root.Size, path);
+            AssertEqual(count, fs.FileCount, path);
+            AssertEqual(largest, fs.Files.Length == 0 ? 0 : fs.Files[0].Size, path);
+            AssertEqual(0, fs.Directories.Length, "--files only");
+
+            foreach (var record in records.Values) record.Size = 0;
+            var selection = new NtfsSelection(options);
+            selection.AddFileSizes(records);
+            SizeAggregator.AggregateDirectories(records);
+            var result = selection.Finish(records);
+            AssertEqual(bytes, records[5].Size, path);
+            AssertEqual(count, result.FileCount, path);
+            AssertEqual(4L, result.DirectoryCount, "NTFS directory count");
+            AssertEqual(0, result.Directories.Count, "--files only on NTFS");
+            AssertEqual(largest, result.Files.Count == 0 ? 0 : result.Files[0].LogicalSize, path);
+        }
+
+        AssertThrows(() => UnifiedCliOptions.Parse([tree.Root, "--filter", "--files"]), "missing pattern");
+        AssertThrows(() => UnifiedCliOptions.Parse([tree.Root, "--path-filter=C:/src/**"]), "absolute pattern");
+        var forced = UnifiedCliOptions.Parse([tree.Root, "--mft"]);
+        AssertThrows(() => ScanStrategySelector.Scan(tree.Root, forced.ToUnifiedScanOptions()), "forced MFT rejects subdirectory");
+    }
+
+
+    static void TextSummaryIncludesBytes()
     {
         var result = FixedResult("mft") with { Volume = @"C:\", DirectoriesScanned = 42, Unreadable = 3, FileCount = 100 };
         var options = UnifiedCliOptions.Parse([@"C:\"]);
@@ -206,6 +266,7 @@ static class DirSizerSelfTests
         Assert(summary is not null, "the Summary line is printed");
         Assert(summary!.StartsWith("strategy=mft path=C:\\ "), $"strategy and path come first: {summary}");
         Assert(summary.Contains("directories_scanned=42 unreadable=3 "), $"unreadable stays next to directories_scanned: {summary}");
-        Assert(!summary.Contains("bytes="), $"no redundant bytes field (the root's size, shown in the Directories table above, already is the total): {summary}");
+        Assert(summary.Contains("bytes=1"), "summary includes root size");
+        Assert(!output.ToString().Contains("Directories ("), "summary-only output");
     }
 }

@@ -10,7 +10,7 @@
     The ZIP contains dirsizer.exe (the unified, automatic entry point), dirsizer-fs.exe,
     dirsizer-fsctl.exe, dirsizer-mft.exe, dirsizer-inspect.exe, dirsizer-index.exe (experimental),
     README.md, README-jp.md
-    and LICENSE. With -Publish, the script also creates and pushes the v<version> tag and
+    and LICENSE. dirsizer-agent.exe is packaged separately by release-agent.ps1. With -Publish, the script also creates and pushes the v<version> tag and
     creates the GitHub release with the ZIP attached. Use -NotesFile to provide the release
     description.
 

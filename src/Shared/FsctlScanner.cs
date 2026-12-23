@@ -74,7 +74,9 @@ sealed class Scanner(Options options)
         var relationships = RelationshipResolver.Resolve(records);
         var rootRecord = relationships.Root;
 
-        SizeAggregator.AddFileSizesToParents(records);
+        var selection = options.Selection is { } query ? new NtfsSelection(query) : null;
+        if (selection is null) SizeAggregator.AddFileSizesToParents(records);
+        else selection.AddFileSizes(records);
         relationshipTimer.Stop();
 
         var aggregationTimer = Stopwatch.StartNew();
@@ -82,7 +84,7 @@ sealed class Scanner(Options options)
         aggregationTimer.Stop();
 
         var finalizeTimer = Stopwatch.StartNew();
-        var candidates = ResultSelector.Collect(records);
+        var candidates = selection?.Finish(records) ?? ResultSelector.Collect(records);
         finalizeTimer.Stop();
         totalTimer.Stop();
         var process = Process.GetCurrentProcess();
@@ -109,7 +111,7 @@ sealed class Scanner(Options options)
             relationships.Samples);
         if (metrics.PhaseSum != metrics.TotalTime)
             throw new InvalidOperationException("Benchmark phase accounting does not sum to total scan time.");
-        return new ScanResult(displayVolume, records, ResultSelector.SelectTop(candidates.Directories, options.Top, record => record.Size), ResultSelector.SelectTop(candidates.Files, options.Top, record => record.LogicalSize), rootRecord, candidates.RootChildren.ToArray(), relationships.UnresolvedRecords, scanned, skipped, metrics);
+        return new ScanResult(displayVolume, records, candidates.TopDirectories(options.Top), candidates.TopFiles(options.Top), rootRecord, candidates.RootChildren.ToArray(), relationships.UnresolvedRecords, scanned, skipped, metrics, DirectoryCount: candidates.DirectoryCount, FileCount: candidates.FileCount);
     }
 
     static string NormalizeVolume(string value) => $"\\\\.\\{DriveRoot.Validate(value)}";

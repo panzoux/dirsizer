@@ -188,17 +188,19 @@ sealed class Worker : IEntrySink
             }
             var childName = new string(name);
             var child = new DirNode(_walker.NextId(), _node.Id, childName);
+            child.FilterState = _walker.Filter?.Enter(_node.FilterState, childName);
             Created.Add(child);
             _children.Add((child, DirTable.Combine(_path, childName)));
             return;
         }
 
+        if (_walker.Filter is { } filter && !filter.Matches(_node.FilterState, name)) return;
         Counters.Files++;
         Counters.Bytes += size;
         _ownSize += size;
         if (size <= 0) return;
         var forFiles = _files is not null && _files.WouldAccept(size);
-        var forRoot = _node.Id == 0 && _rootFiles.WouldAccept(size);
+        var forRoot = _walker.CollectRootChildren && _node.Id == 0 && _rootFiles.WouldAccept(size);
         if (!forFiles && !forRoot) return;
         // The name is created only for a file that is actually kept.
         var hit = new FileHit(_node.Id, new string(name), size);
@@ -221,8 +223,10 @@ sealed record WalkResult(
     ReadResult RootRead,
     string[] ErrorSamples);
 
-sealed class Walker(IEnumeratorFactory? enumerators = null)
+sealed class Walker(IEnumeratorFactory? enumerators = null, FileFilter? filter = null, bool collectRootChildren = true)
 {
+    internal FileFilter? Filter { get; } = filter;
+    internal bool CollectRootChildren { get; } = collectRootChildren;
     int _nextId;                       // the root is 0; the first id handed out is 1
     Exception? _failure;
 
@@ -250,6 +254,7 @@ sealed class Walker(IEnumeratorFactory? enumerators = null)
             // Background threads: if Run is left early, the workers must not keep the process alive.
             threads.Add(new Thread(worker.Run) { Name = $"dirsizer-worker-{index}", IsBackground = true });
         }
+        root.FilterState = Filter?.RootState;
         queue.Seed(root, rootExtendedPath);
         using var registration = cancel.Register(queue.Cancel);
 

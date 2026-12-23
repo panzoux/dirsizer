@@ -160,7 +160,12 @@ public static class SizeAggregator
     }
 }
 
-public sealed record ResultCandidates(List<FileRecord> RootChildren, List<FileRecord> Directories, List<FileRecord> Files);
+public sealed record ResultCandidates(List<FileRecord> RootChildren, List<FileRecord> Directories, List<FileRecord> Files, long DirectoryCount = 0, long FileCount = 0, bool Ranked = false)
+{
+    // Unified selections already contain the sorted top N. Full index/diagnostic selections retain all candidates.
+    public FileRecord[] TopDirectories(int top) => Ranked ? Directories.ToArray() : ResultSelector.SelectTop(Directories, top, record => record.Size);
+    public FileRecord[] TopFiles(int top) => Ranked ? Files.ToArray() : ResultSelector.SelectTop(Files, top, record => record.LogicalSize);
+}
 
 public static class ResultSelector
 {

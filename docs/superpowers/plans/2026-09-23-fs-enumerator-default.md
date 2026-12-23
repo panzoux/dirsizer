@@ -21,7 +21,7 @@ wraps the existing A and B enumerators from `feature/fs-enumerator-benchmark`).
 ## Ground rules for the executing agent
 
 - Run every command with the **PowerShell tool** from the repository root
-  (`C:\Users\user\source\repos\panzoux\dirsizer`), never Bash (its shell mangles backslashes). Create or edit
+  (`<repo>`), never Bash (its shell mangles backslashes). Create or edit
   files with the Write/Edit tools, never shell heredocs.
 - Branch is `feature/fs-enumerator-default` (already checked out, created from `feature/fs-enumerator-benchmark`
   at commit `722509a`). Never commit to `master`, never push. Commit messages end with

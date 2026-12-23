@@ -9,7 +9,8 @@ sealed class FileSystemStrategy : IScanStrategy
             options.Workers == 0 ? FsOptions.DefaultWorkers : options.Workers,
             options.Top,
             options.Files,
-            ShowProgress: !Console.IsErrorRedirected);
+            ShowProgress: !Console.IsErrorRedirected,
+            Filter: options.Filter, CollectDirs: options.Dirs, CollectRootChildren: options.RootChildren);
         var result = FsScanner.Scan(rootPath, settings);
         return Adapt(result, options.Top);
     }

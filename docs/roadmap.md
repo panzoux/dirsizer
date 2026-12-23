@@ -1,5 +1,11 @@
 # DirSizer Roadmap
 
+## Planned workspace search
+
+See the [DirSizer Agent design](design_agent.md), [implementation and review checklist](agent_tasks.md) and [acceptance fixtures](agent_cases.json). The proposed default is a one-shot scan. Session caching is optional.
+
+The [disk usage proposal](design_usage.md) adds a separate read-only command to compare logical and allocated bytes for cleanup.
+
 ## Current baseline
 
 The FSCTL reader is the initial production path. It scans active NTFS records in descending order, parses records from a shared output buffer, preserves full file references, merges extension records into their base record, resolves one consistent parent/name pair, and aggregates directory sizes iteratively.
@@ -198,6 +204,10 @@ The typical cleanup loop is: analyse → delete unwanted files → analyse again
 - [x] Before/after report: which directories shrank or grew, by how much, since the previous run. `dirsizer-index --changes` (`ChangeReporter`, design_index.md "Changes since the previous run"; 5 self-tests, mutation-checked: ignoring the sequence number, dropping deleted directories, and counting a directory moved in with its old size each fail a test). On T:, deleting a 20,000-byte file showed -20,000 for the queried folder and its subfolder, `--no-save` kept the baseline for the next run, and a saved run left nothing to report (`Test-IndexIncremental.ps1`, ALL CHECKS PASSED).
 - [x] Measure the second run against a full rescan after a realistic cleanup: C:, 30,000 files (30 MiB) deleted, incremental with `--changes` 3,793 ms vs full 7,369 ms (51 %; without `--changes` 2,787 ms, 38 %); the deleted folder listed with exactly -30,720,000 bytes (medians of 3, one machine, warm cache, JIT Release build).
 - [ ] Only if `--changes` becomes the common case: its cost is about 1 s on C: (a second `Recompute` for the baseline, and a comparison that walks the whole volume for the root). Storing the directory sizes in the index would remove the first; not done.
+
+### Next: the index in dirsizer.exe (proposal)
+
+Released as the experimental `dirsizer-index.exe` in v0.7.0. Accepted design for making it part of `dirsizer.exe` (opt in per drive with `--keep-index`, then automatic for the drive and its folders; a new `index` strategy; `--changes`; `--drop-index`): [2026-09-24-index-in-dirsizer-design.md](superpowers/specs/2026-09-24-index-in-dirsizer-design.md); implementation plan: [2026-09-24-index-in-dirsizer.md](superpowers/plans/2026-09-24-index-in-dirsizer.md).
 
 ### I6 - Candidates after the index exists (not planned)
 

@@ -12,7 +12,9 @@
     <!-- dirsizer-fs.exe's own host, and the unified dirsizer.exe's FileSystemStrategy adapter, both need
          internal types here (FsResult.Counters, FsOptions.Strict, etc.): this is a library split out of what
          used to be one assembly, not a change to which types are meant to be a public API of this engine. -->
+    <ProjectReference Include="..\DirSizer.Core\DirSizer.Core.csproj" />
     <InternalsVisibleTo Include="dirsizer-fs" />
     <InternalsVisibleTo Include="dirsizer" />
+    <InternalsVisibleTo Include="dirsizer-agent" />
   </ItemGroup>
 </Project>

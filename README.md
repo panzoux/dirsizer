@@ -30,7 +30,7 @@ DirSizer is six separate executables, all built from the same underlying code:
 
 | Tool | What it is for | Notes |
 | --- | --- | --- |
-| `dirsizer.exe` | **Normal use.** Automatically picks the best available strategy for the path | No options name an implementation. See [dirsizer.exe (the unified entry point)](#dirsizerexe-the-unified-entry-point) below and [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md). |
+| `dirsizer.exe` | **Normal use.** Automatically picks the best available strategy for the path | Use `--mft` to require raw NTFS scanning. See [dirsizer.exe (the unified entry point)](#dirsizerexe-the-unified-entry-point) below and [docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md](docs/superpowers/specs/2026-09-23-unified-scan-strategy-design.md). |
 | `dirsizer-fs.exe` | Folder-size scan of **any** filesystem, without elevation | Reads directory listings with `FindFirstFileExW` on several threads and never opens individual files. Slower than `dirsizer-mft` on NTFS, and its totals differ from the NTFS tools by design; see [dirsizer-fs.exe](#dirsizer-fsexe-any-filesystem-no-elevation) below and [docs/design_fs.md](docs/design_fs.md). |
 | `dirsizer-mft.exe` | Fast folder-size scan | **Experimental.** Reads the raw `$MFT` in large blocks. About 1.4x faster than `dirsizer-fsctl` in measurements. Renamed from `dirsizer-bulk.exe`; same implementation. |
 | `dirsizer-fsctl.exe` | The same folder-size scan through `FSCTL_GET_NTFS_FILE_RECORD` | The reference implementation. Use it to cross-check `dirsizer-mft`, to benchmark, or when you want the conservative method. |
@@ -39,8 +39,7 @@ DirSizer is six separate executables, all built from the same underlying code:
 
 `dirsizer-mft` and `dirsizer-fsctl` take the same options and print the same results; you choose the one you
 want, and neither ever falls back to the other. `dirsizer-fs.exe` has its own options (`--workers`,
-`--strict`, `--enumerator`). `dirsizer.exe` has a smaller option set than any of them (no option names an
-implementation). Run any tool with `--help` (`dirsizer-inspect --help` is the most detailed).
+`--strict`, `--enumerator`). Run any tool with `--help` (`dirsizer-inspect --help` is the most detailed).
 
 ### Elevation
 
@@ -156,7 +155,7 @@ release.
 
 ## Usage
 
-For normal use, just run `dirsizer.exe`; it needs no elevation and no option names an implementation:
+For normal use, just run `dirsizer.exe`; automatic mode works without elevation:
 
 ```powershell
 .\dirsizer.exe C:\Users
@@ -185,6 +184,72 @@ could not be reconstructed and it was not a known NTFS metadata record.
 
 Progress is rendered on one updating line to stderr as `current/estimated (percent%)`. This keeps stdout suitable for table output or JSON redirection.
 
+## dirsizer-agent usage
+
+`usage` is a one-shot, read-only command for investigating disk space. It scans a directory below a local NTFS drive root and returns one JSON line.
+
+```powershell
+dotnet publish src\DirSizer.Agent\DirSizer.Agent.csproj -c Release -r win-x64
+$agent = '.\artifacts\publish\DirSizer.Agent\release_win-x64\dirsizer-agent.exe'
+& $agent usage --root . --sort allocated --limit 20
+& $agent usage --root .\artifacts --sort logical
+```
+
+Each row covers a top-level directory and its descendants. Files directly under the root appear in the `.` row. The default sort is allocated bytes, largest first. Totals cover the whole scan even when the result returns fewer rows. The scan includes directories such as `.git`, `obj` and `artifacts`, skips reparse points, and measures the unnamed NTFS data stream. Exit code 3 indicates partial results, with `unknownFiles` counting paths whose allocation could not be determined.
+
+Logical bytes count each hard-link name. Allocated bytes count each file once per row and once in the overall totals, so adding the rows can exceed the overall allocation. `sharedBytes` identifies allocation for files with multiple hard links, including links outside the scan. The space actually freed by deletion depends on those links and other filesystem conditions. [Usage design](docs/design_usage.md)
+
+### One-shot queries and sessions
+
+From the repository root, use the same `$agent` executable to find files by name or map directories up to a given depth. Each command scans the root and returns one JSON line.
+
+```powershell
+& $agent find '*.cs' --root . --limit 30
+& $agent map --root . --depth 2 --limit 30
+```
+
+Each search response also has `excluded`, the number of entries below `--under` that were skipped: directories named `.git`, `bin`, `obj`, `node_modules`, `artifacts` or `dist`, and files and directories ignored by `.gitignore`. If it is not 0, a result with no matches does not prove that the file is absent. `notice` is `under_excluded` when `--under` is a skipped directory or inside one, and `under_not_found` when it was not found; it is otherwise `null`. To search an excluded directory, pass it as `--root`. If its files match an ignore rule themselves, add `--gitignore off`. One-shot and uncached searches open only the directories on the `--under` path and below it.
+
+Inside a Git repository, `find` and `map` follow the `.gitignore` files and do not open ignored directories. As in ripgrep, a tracked file that matches a rule is skipped too. `.git/info/exclude` and the global excludes file are not read. Use `--gitignore off` to include ignored files; for `serve` it is set at startup.
+
+`serve` takes one JSON request per line on stdin and returns one JSON response per line on stdout (NDJSON). The root stays fixed for the session. The default, `--cache off`, scans for each query and discards the worker before replying. For repeated queries against the same root, `--cache idle` can retain an in-memory index. This PowerShell pipeline sends requests to one session and closes stdin when it finishes.
+
+```powershell
+@(
+    '{"op":"find","name":"*.cs","limit":30}'
+    '{"op":"map","depth":2,"limit":30}'
+    '{"op":"find","name":"*.cs","limit":30,"fresh":true}'
+    '{"op":"release"}'
+) | & $agent serve --root . --cache idle
+```
+
+On local NTFS drives each request first checks the USN change journal, without administrator rights. If nothing below the root changed, the answer comes from the index (`"source":"hit"`). Otherwise only the changed directories are read again (`"source":"update"`), or the whole tree when the changes cannot be followed (`"source":"build"`). `"upToDate":true` confirms that the answer reflects the disk at the time of the request. Where no journal is available, a hit has `"upToDate":false` and can be old: send `"fresh":true` to discard the index and scan again. Idle mode releases the index and its worker 60 seconds after the last query response by default. Send `{"op":"release"}` to free them immediately and keep the session open, or close stdin (EOF) to end the session and free them.
+
+If available physical memory falls below 512 MiB or cannot be measured, `serve` releases the index and uses scans until memory recovers (`"reason":"pressure"` when applicable). A request already running can finish before release. If the index exceeds its budget (64 MiB by default), the query continues as a scan (`"reason":"budget"`). A later `release` or `fresh` request lets the session try building the index again. [Agent design](docs/design_agent.md)
+
+### MCP server for AI clients
+
+`mcp` offers the same searches to AI clients through the Model Context Protocol over stdio. The tools are `find_files`, `project_map`, `cache_status` and `release_cache`. All are read-only and return the same JSON as `serve`. To register it in Claude Code for every project:
+
+```powershell
+claude mcp add --scope user dirsizer -- C:\Tools\dirsizer-agent.exe mcp --root .
+```
+
+You can also give [these setup instructions](docs/agent_setup.md) to your AI assistant. `scripts\release-agent.ps1` builds a ZIP that contains the executable and the instructions. Other clients take the same command and arguments in their own settings. `--root .` is the directory in which the client starts the server; if that is not the project, give an absolute path. The server takes the options of `serve`, but `--cache` defaults to `idle`: the index is released 60 seconds after the last search. Register a copy outside `artifacts`, because Windows locks the file while a client is using it.
+
+The server supports protocol version 2026-07-28, and 2025-11-25, 2025-06-18 and 2024-11-05 for clients that start with `initialize`.
+
+### Cache benchmark
+
+On an Intel Core i5-7300U with 8,082 MiB RAM and Windows 10.0.19045 x64, a Release Native AOT build ran `find '*.cs'` with a limit of 30 against 100,000 one-byte files (10% `.cs`). The OS file cache was warm. The first request was recorded separately, followed by 30 timed repetitions per case. Times measure from sending the request to reading the response.
+
+| `serve` case | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| `off` scan | 264.69 | 344.22 |
+| `keep` cache hit | 9.66 | 14.09 |
+
+The median `idle` index build took 295.95 ms. Combining the measured `idle` build and `keep` cache hit medians gives a two-request break-even estimate against repeated `off` scans. This break-even point applies to this fixture and machine. `off` remains the default.
+
 ## dirsizer.exe (the unified entry point)
 
 `dirsizer.exe` picks the best available, validated scan strategy for the path automatically -- the user
@@ -205,10 +270,11 @@ order is a documented, currently unmeasured preference (MFT and FSCTL are expect
 walk on a large NTFS tree, having never been benchmarked against each other), not a guarantee; see the
 design spec's "Selection policy is a prior, not a measurement".
 
-Options: `--top=N`, `--files`, `--dirs`, `--json`, `--strict`, `--benchmark`, `--workers N` (only meaningful
-when the filesystem strategy runs), `--self-test`, `-h` -- deliberately smaller than any dedicated tool's own
-option set, since none of them name an implementation. To force one specific method, use `dirsizer-fs.exe`,
-`dirsizer-mft.exe` or `dirsizer-fsctl.exe` directly. `--json` reports `statistics.performance.strategy`
+By default the summary reports logical bytes and file count. Add `--dirs` or `--files` for the corresponding top-N rankings (both may be combined). JSON keeps unrequested ranking arrays empty.
+Use `--filter "*.dll"` for filenames and `--path-filter "src/**"` for paths relative to the scan root. Both patterns must match when combined. Matching ignores case, accepts either path separator, and uses `*` and `?` within a component. A whole `**` component spans any depth. Filters apply before counts, sizes and rankings. NTFS readers use the selected hard-link name.
+Use `--mft` to require a raw scan of an accessible NTFS drive root from an elevated terminal. Failure exits with code 1. Other options include `--top=N`, `--strict`, `--benchmark`, `--workers N` (filesystem only), and `--self-test`.
+
+`--json` reports `statistics.performance.strategy`
 (`"mft"`, `"fsctl"` or `"filesystem"`) and, if a fallback between strategies happened,
 `strategy_fallback`/`strategy_fallback_reason`. Exit codes: 0 result written; 1 error; 3 with `--strict`,
 part of the scan could not be completed.
