@@ -11,6 +11,7 @@ internal static class CacheSelfTests
         CheckIndexBudget();
         CheckBudgetFallback();
         CheckReplay();
+        CheckUnderAndExclusions();
         CheckIncompleteQueries();
         CheckCancellation();
         CheckTransportResponse();
@@ -103,6 +104,32 @@ internal static class CacheSelfTests
             "a complete empty scan retains a valid zero-byte index");
     }
 
+    private static void CheckUnderAndExclusions()
+    {
+        var source = new FakeSource([new("bin", true, 0, Excluded: true), new("src", true, 0),
+            new("src/obj", true, 0, Excluded: true), new("src/A.cs", false, 1)]);
+        var worker = new WorkerEngine(source);
+        const long budget = 100_000;
+        foreach (var (under, excluded, notice) in new (string, long, string?)[]
+                 { (".", 2, null), ("src", 1, null), ("bin", 0, "under_excluded"), ("missing", 0, "under_not_found") })
+        {
+            var request = new Request("find", "*.cs", Under: under);
+            Response scan = worker.Execute(request, retain: false, 0, CancellationToken.None).Result;
+            Check(source.LastUnder == under, "an uncached scan passes under to the source");
+            Response build = worker.Execute(request, retain: true, budget, CancellationToken.None).Result;
+            Check(source.LastUnder == ".", "index construction visits the whole root");
+            Response hit = worker.Execute(request, retain: true, budget, CancellationToken.None).Result;
+            Check(hit.Source == "hit", "second retained request replays");
+            foreach (Response response in new[] { scan, build, hit })
+                Check(response.Code == 0 && response.Excluded == excluded && response.Notice == notice,
+                    $"scan, build and hit agree on exclusions under {under}");
+        }
+        WorkerReply overBudget = worker.Execute(new Request("find", "*", Under: "missing", Fresh: true), retain: true, 0,
+            CancellationToken.None);
+        Check(overBudget.Result.Reason == "budget" && overBudget.Result.Notice == "under_not_found",
+            "a budget reason does not hide the under notice");
+    }
+
     private static void CheckIncompleteQueries()
     {
         var source = new FakeSource([new("a.cs", false, 4)]) { Report = new ScanReport(1, null) };
@@ -183,10 +210,12 @@ internal static class CacheSelfTests
         internal Action? AfterEntry { get; set; }
         internal CancellationToken LastToken { get; private set; }
         internal int Visits { get; private set; }
+        internal string? LastUnder { get; private set; }
 
-        public ScanReport Visit(Action<Entry> accept, CancellationToken stop)
+        public ScanReport Visit(Action<Entry> accept, CancellationToken stop, string under = ".")
         {
             Visits++;
+            LastUnder = under;
             LastToken = stop;
             foreach (Entry entry in Entries)
             {

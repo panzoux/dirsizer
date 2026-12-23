@@ -14,17 +14,20 @@ internal sealed class MapQuery : IQuery
     private readonly BoundedItems candidates;
     private readonly Dictionary<string, Row> rows = new(StringComparer.Ordinal);
     private long matched;
+    private readonly UnderScope scope;
     private bool overflow;
 
     internal MapQuery(Request request)
     {
         under = request.Under;
+        scope = new UnderScope(under);
         depth = request.Depth;
         candidates = new BoundedItems(request.Limit);
     }
 
     public void Accept(Entry entry)
     {
+        if (scope.Observe(entry)) return;
         string path = FindQuery.Normalize(entry.RelativePath);
         if (entry.IsDirectory)
         {
@@ -66,6 +69,8 @@ internal sealed class MapQuery : IQuery
             Matched = matched,
             Truncated = matched > items.Length,
             Skipped = scan.Skipped,
+            Excluded = scope.Excluded,
+            Notice = scope.Notice(scan.Skipped),
             Code = scan.Skipped == 0 ? 0 : 3,
             Reason = scan.Skipped == 0 ? null : "partial"
         };

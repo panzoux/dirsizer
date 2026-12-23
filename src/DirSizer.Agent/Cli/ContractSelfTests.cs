@@ -107,7 +107,8 @@ internal static class ContractSelfTests
             && root.GetProperty("matched").GetInt64() == 2 && root.GetProperty("truncated").GetBoolean()
             && root.GetProperty("skipped").GetInt32() == 0 && root.GetProperty("source").GetString() == "scan"
             && root.GetProperty("generation").GetInt64() == 0 && root.GetProperty("ageMs").GetInt64() == 0
-            && root.GetProperty("reason").ValueKind == JsonValueKind.Null, "response fields");
+            && root.GetProperty("reason").ValueKind == JsonValueKind.Null && root.GetProperty("excluded").GetInt64() == 0
+            && root.GetProperty("notice").ValueKind == JsonValueKind.Null, "response fields");
         JsonElement items = root.GetProperty("items");
         Check(items[0].GetProperty("path").GetString() == "src/日本.cs" && items[0].GetProperty("bytes").GetInt64() == 0
             && !items[0].TryGetProperty("files", out _) && items[1].GetProperty("files").GetInt64() == 1, "response item fields");

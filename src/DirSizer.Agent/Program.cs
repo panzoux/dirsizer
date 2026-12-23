@@ -130,7 +130,7 @@ internal static class Program
         {
             var source = new DiskSource(root);
             IQuery query = QueryFactory.Create(request);
-            ScanReport scan = source.Visit(query.Accept, CancellationToken.None);
+            ScanReport scan = source.Visit(query.Accept, CancellationToken.None, request.Under);
             response = query.Finish(scan);
         }
         catch (Exception ex)
@@ -140,6 +140,10 @@ internal static class Program
         }
 
         WriteQueryDiagnostic(response.Reason, response.Skipped);
+        if (response.Notice == "under_not_found")
+            Console.Error.WriteLine("The --under directory was not found in the scanned tree.");
+        else if (response.Notice == "under_excluded")
+            Console.Error.WriteLine("The --under directory is excluded by name. Pass it as --root to search it.");
         return response;
     }
 

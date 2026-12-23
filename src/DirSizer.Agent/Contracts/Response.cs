@@ -10,10 +10,12 @@ internal record Response
     public long Matched { get; init; }
     public bool Truncated { get; init; }
     public int Skipped { get; init; }
+    public long Excluded { get; init; }
     public string Source { get; init; } = "scan";
     public long Generation { get; init; }
     public long AgeMs { get; init; }
     public string? Reason { get; init; }
+    public string? Notice { get; init; }
 
     internal static Response Failure(int code, string reason) =>
         new() { Code = code, Source = "none", Reason = reason };

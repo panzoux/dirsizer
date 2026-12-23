@@ -1,11 +1,14 @@
 namespace DirSizer.Agent;
 
-internal readonly record struct Entry(string RelativePath, bool IsDirectory, long Bytes);
+// Excluded marks a directory skipped by name. It is reported once and its contents are never read.
+internal readonly record struct Entry(string RelativePath, bool IsDirectory, long Bytes, bool Excluded = false);
 internal readonly record struct ScanReport(int Skipped, string? Error);
 
 internal interface IEntrySource
 {
-    ScanReport Visit(Action<Entry> accept, CancellationToken stop);
+    // A source may use under to avoid reading unrelated directories. It may also emit entries outside under,
+    // so queries always filter. Pass "." to visit everything, as index construction requires.
+    ScanReport Visit(Action<Entry> accept, CancellationToken stop, string under = ".");
 }
 
 internal interface IQuery

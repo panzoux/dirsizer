@@ -8,6 +8,7 @@ internal static class QuerySelfTests
         CheckOrderIndependence();
         CheckBestTwoHundred();
         CheckTiesAndUnder();
+        CheckExclusions();
         CheckByteLimit();
         CheckOverflowAndFailure();
     }
@@ -98,6 +99,28 @@ internal static class QuerySelfTests
         Check(absentFind.Code == 0 && absentFind.Matched == 0 && absentFind.Items.Length == 0, "missing find under");
         Check(boundaryFind.Matched == 3, "under segment boundary excludes src2");
         Check(absentMap.Code == 0 && absentMap.Matched == 0 && absentMap.Items.Length == 0, "missing map under");
+    }
+
+    private static void CheckExclusions()
+    {
+        Entry[] entries = [new("bin", true, 0, Excluded: true), new("src", true, 0), new("src/obj", true, 0, Excluded: true),
+            new("src2", true, 0), new("src2/bin", true, 0, Excluded: true)];
+        (string Under, long Excluded, string? Notice)[] cases =
+        [
+            (".", 3, null), ("SRC", 1, null), ("src/obj", 0, "under_excluded"), ("BIN/debug", 0, "under_excluded"),
+            ("bi", 0, "under_not_found"), ("src/missing", 0, "under_not_found")
+        ];
+        foreach (var (under, excluded, notice) in cases)
+            foreach (Request request in new[] { new Request("find", "*", Under: under), new Request("map", Under: under) })
+            {
+                Response response = Execute(request, entries);
+                Check(response.Code == 0 && response.Excluded == excluded && response.Notice == notice,
+                    $"{request.Op} exclusions under {under}");
+            }
+        Response map = Execute(new Request("map"), entries);
+        Check(map.Matched == 2 && map.Items is [{ Path: "src" }, { Path: "src2" }], "map omits excluded directories");
+        Response partial = QueryFactory.Create(new Request("find", "*", Under: "denied/x")).Finish(new ScanReport(1, null));
+        Check(partial.Code == 3 && partial.Notice is null, "an incomplete scan does not claim that under is missing");
     }
 
     private static void CheckOverflowAndFailure()

@@ -34,7 +34,7 @@ internal sealed class WorkerEngine(IEntrySource source)
                 candidate = null;
                 exceededBudget = true;
             }
-        }, stop);
+        }, stop, retain ? "." : request.Under);
         Response result = query.Finish(scan);
         stop.ThrowIfCancellationRequested();
 

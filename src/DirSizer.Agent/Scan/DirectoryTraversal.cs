@@ -37,7 +37,7 @@ internal sealed class DirectoryTraversal(
         }
     }
 
-    internal ScanReport VisitTree(string relativeDirectory, int depth, Action<Entry> accept)
+    internal ScanReport VisitTree(string relativeDirectory, int depth, Action<Entry> accept, string under = ".")
     {
         var pending = new Stack<(string RelativePath, int Depth)>();
         pending.Push((relativeDirectory, depth));
@@ -45,7 +45,7 @@ internal sealed class DirectoryTraversal(
         void AcceptAndQueue(Entry entry)
         {
             accept(entry);
-            if (entry.IsDirectory)
+            if (entry.IsDirectory && !entry.Excluded && UnderScope.IsOnPath(entry.RelativePath, under))
                 pending.Push((entry.RelativePath, childDepth));
         }
 
@@ -70,10 +70,9 @@ internal sealed class DirectoryTraversal(
         }
 
         bool isDirectory = (attributes & Win32Find.DirectoryAttribute) != 0;
-        if (isDirectory)
+        bool excluded = isDirectory && excludeDirectoryNames && IsExcludedDirectory(name);
+        if (isDirectory && !excluded)
         {
-            if (excludeDirectoryNames && IsExcludedDirectory(name))
-                return;
             if (_depth == MaxDepth)
             {
                 Skipped = checked(Skipped + 1);
@@ -84,7 +83,7 @@ internal sealed class DirectoryTraversal(
         string path = _relativeDirectory.Length == 0
             ? new string(name)
             : string.Concat(_relativeDirectory.AsSpan(), "/", name);
-        _accept!(new Entry(path, isDirectory, isDirectory ? 0 : size));
+        _accept!(new Entry(path, isDirectory, isDirectory ? 0 : size, excluded));
     }
 
     private static bool IsExcludedDirectory(ReadOnlySpan<char> name) =>

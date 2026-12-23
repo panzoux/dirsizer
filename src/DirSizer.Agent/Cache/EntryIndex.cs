@@ -42,7 +42,7 @@ internal sealed class EntryIndex(long budgetBytes) : IEntrySource
         return true;
     }
 
-    public ScanReport Visit(Action<Entry> accept, CancellationToken stop)
+    public ScanReport Visit(Action<Entry> accept, CancellationToken stop, string under = ".")
     {
         for (Block? block = _first; block is not null; block = block.Next)
         {

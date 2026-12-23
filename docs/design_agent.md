@@ -42,16 +42,18 @@ dirsizer-agent --help | --self-test
 ```
 
 - CLI の path-filter は JSON の pathFilter。他は同名。root とキャッシュ設定は起動時に固定。fresh は serve の find/map 限定で既定 false。status/release は引数なし。JSON の型、大小文字、未知フィールド、重複キーを厳密検証。単発と off は常に実走査。
-- root は既存のローカルドライブ配下のディレクトリ。ドライブ直下、UNC、デバイスパスは対象外。正規化後の祖先を含め reparse point を拒否。under は既定 "."、ルート相対。絶対、ドライブ指定、空要素、単独の "." 以外のドット要素、".."、コロン、末尾空白や末尾ドットを拒否。パスは要素境界で比較。under は結果フィルターで存在しなければ成功0件。列挙中はファイルを含む全 reparse point と、名前が .git / bin / obj / node_modules / artifacts / dist のディレクトリをキュー投入前に除外。明示した root 自体には除外名を適用しない。隠し属性だけでは除外しない。v1 は信頼するローカル作業木のメタデータのみ扱う。並行したリンク差し替えに対する隔離機能は提供しない。
-- find はファイルのみ。name は必須のファイル名 glob、部分一致は両端に * を付ける。pathFilter は root 相対で under と AND。Core の FileFilter の構文と一致判定をそのまま利用。再生時も親要素ごとに Enter して Matches を呼ぶ。単発時は under と交差しない枝、Enter が空配列の枝を省略可能。索引構築時は問い合わせによる枝刈り禁止。
+- root は既存のローカルドライブ配下のディレクトリ。ドライブ直下、UNC、デバイスパスは対象外。正規化後の祖先を含め reparse point を拒否。under は既定 "."、ルート相対。絶対、ドライブ指定、空要素、単独の "." 以外のドット要素、".."、コロン、末尾空白や末尾ドットを拒否。パスは要素境界で比較。under は結果フィルターで、存在しなければ成功0件と notice=under_not_found。索引を作らない走査では、under の祖先・自身・子孫だけを開く。列挙中はファイルを含む全 reparse point と、名前が .git / bin / obj / node_modules / artifacts / dist のディレクトリをキュー投入前に除外。明示した root 自体には除外名を適用しない。隠し属性だけでは除外しない。v1 は信頼するローカル作業木のメタデータのみ扱う。並行したリンク差し替えに対する隔離機能は提供しない。
+- find はファイルのみ。name は必須のファイル名 glob、部分一致は両端に * を付ける。pathFilter は root 相対で under と AND。Core の FileFilter の構文と一致判定をそのまま利用。再生時も親要素ごとに Enter して Matches を呼ぶ。索引を作らない走査は under と交差しない枝を開かない。Enter が空配列の枝も省略可能（未実装）。索引構築時は問い合わせによる枝刈り禁止。
 - map は under 自身を深さ0とし、その下の深さ1〜depth（既定2、1〜8）のディレクトリを返す。各行は直下のファイル件数と論理バイト合計。under 直下のファイルとさらに深い子孫は加算しない。上限深さのディレクトリ内も直下ファイルまで読む。親が先に流れるので、上位 K に残るディレクトリのみ辞書で加算し、追い出した行は破棄する。
 - 共通 limit は既定30、1〜200。出力は root 相対、区切り /、元の大小文字を保持。比較は OrdinalIgnoreCase、同順位は Ordinal。集計キーは Ordinal。matched は制限前の行数。整列後の先頭から limit と応答全体256 KiB（LF 込み）の両方に収まる最長の列を返す。省略は truncated、走査失敗は partial と区別する。
 
 ### 応答
 
 ```json
-{"v":1,"code":0,"items":[{"path":"src/A.cs","bytes":0}],"matched":1,"truncated":false,"skipped":0,"source":"scan","generation":0,"ageMs":0,"reason":null}
+{"v":1,"code":0,"items":[{"path":"src/A.cs","bytes":0}],"matched":1,"truncated":false,"skipped":0,"source":"scan","generation":0,"ageMs":0,"reason":null,"excluded":0,"notice":null}
 ```
+
+excluded は under の下で名前により除外したディレクトリ数（除外した中は数えない）。0 でなければ、一致0件でも除外した中に存在し得る。notice は通常 null。under が除外ディレクトリ自身かその中なら under_excluded、見つからなければ under_not_found（リンク経由は辿らないため、これに含む）。いずれも code=0 で、中を調べるにはその場所を root に指定する。partial で存在を判定できないときは null。reason とは独立で、単発・構築・再生で同じ値になる。失敗と status / release では excluded=0、notice=null。usage には付けない。
 
 map 行は path, files, bytes。全フィールド必須。skipped は読めなかった子ディレクトリ数（規定除外を含まない）。code は 0 成功、1 ルート読取不能・内部エラー、2 入力不正、3 部分走査。単発の終了値も同じ。1/2 は items 空、他の数値0（v/code 除く）、truncated=false、source=none、reason=root_unreadable / worker_error / invalid_request。3 は取得済みの行を返し reason=partial。serve は要求失敗でも継続し、正常 EOF は終了値0。
 

@@ -9,11 +9,13 @@ internal sealed class FindQuery : IQuery
     private readonly FileFilter filter;
     private readonly BoundedItems matches;
     private long matched;
+    private readonly UnderScope scope;
     private bool overflow;
 
     internal FindQuery(Request request)
     {
         under = request.Under;
+        scope = new UnderScope(under);
         limit = request.Limit;
         filter = new FileFilter(request.Name, request.PathFilter);
         matches = new BoundedItems(limit);
@@ -21,6 +23,7 @@ internal sealed class FindQuery : IQuery
 
     public void Accept(Entry entry)
     {
+        if (scope.Observe(entry)) return;
         if (entry.IsDirectory || !IsAtOrUnder(entry.RelativePath, under)) return;
         string path = Normalize(entry.RelativePath);
         int separator = path.LastIndexOf('/');
@@ -60,6 +63,8 @@ internal sealed class FindQuery : IQuery
             Matched = matched,
             Truncated = matched > matches.Count,
             Skipped = scan.Skipped,
+            Excluded = scope.Excluded,
+            Notice = scope.Notice(scan.Skipped),
             Reason = scan.Skipped == 0 ? null : "partial"
         };
         return response;

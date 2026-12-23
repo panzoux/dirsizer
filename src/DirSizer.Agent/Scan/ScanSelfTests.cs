@@ -12,6 +12,7 @@ internal static class ScanSelfTests
     {
         CheckRootValidation();
         CheckTraversal();
+        CheckUnderPruning();
         CheckDepthLimit();
         CheckRootDenied();
         CheckGroupTraversal();
@@ -114,6 +115,8 @@ internal static class ScanSelfTests
         Entry[] expected =
         [
             new("Src", true, 0), new("src2", true, 0), new("Empty", true, 0), new("Denied", true, 0), new("Root.txt", false, 1),
+            new(".Git", true, 0, true), new("BIN", true, 0, true), new("oBj", true, 0, true),
+            new("NODE_MODULES", true, 0, true), new("Artifacts", true, 0, true), new("Dist", true, 0, true),
             new("src2/Z.cs", false, 2), new("Src/A.cs", false, 0), new("Src/日本", true, 0), new("Src/obj", false, 3),
             new("Src/日本/B.CS", false, 4_294_967_299)
         ];
@@ -121,6 +124,40 @@ internal static class ScanSelfTests
         string[] reads = [TestRoot.Extended, TestRoot.Extended + @"\Denied", TestRoot.Extended + @"\Empty",
             TestRoot.Extended + @"\src2", TestRoot.Extended + @"\Src", TestRoot.Extended + @"\Src\日本"];
         Check(enumerator.Reads.ToArray().AsSpan().SequenceEqual(reads), "excluded directories are never opened");
+    }
+
+    private static void CheckUnderPruning()
+    {
+        string[] Reads(string under)
+        {
+            var enumerator = new FakeEnumerator((path, sink) =>
+            {
+                switch (path[TestRoot.Extended.Length..])
+                {
+                    case "":
+                        foreach (string name in new[] { "Src", "src2", "bin", "other" })
+                            sink.OnEntry(Directory, 0, name);
+                        break;
+                    case @"\Src":
+                        sink.OnEntry(Directory, 0, "sub");
+                        sink.OnEntry(Directory, 0, "sibling");
+                        break;
+                    case @"\Src\sub":
+                        sink.OnEntry(Directory, 0, "deep");
+                        break;
+                }
+                return Complete;
+            });
+            var traversal = new DirectoryTraversal(TestRoot, enumerator, excludeDirectoryNames: true, CancellationToken.None);
+            Check(traversal.VisitTree("", depth: 0, _ => { }, under) == default, "pruned walk completes");
+            return enumerator.Reads.ConvertAll(path => path[TestRoot.Extended.Length..]).ToArray();
+        }
+
+        Check(Reads("src/SUB").AsSpan().SequenceEqual(new[] { "", @"\Src", @"\Src\sub", @"\Src\sub\deep" }),
+            "under opens only its ancestors and descendants, ignoring case");
+        Check(Reads("bin/x").AsSpan().SequenceEqual(new[] { "" }), "under does not open an excluded directory");
+        Check(Reads("sr").AsSpan().SequenceEqual(new[] { "" }), "under compares whole path components");
+        Check(Reads(".").Length == 7, "the default visits everything");
     }
 
     private static void CheckDepthLimit()

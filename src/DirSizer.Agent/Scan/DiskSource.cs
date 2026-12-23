@@ -2,7 +2,7 @@ namespace DirSizer.Agent;
 
 internal sealed class DiskSource(string root) : IEntrySource
 {
-    public ScanReport Visit(Action<Entry> accept, CancellationToken stop)
+    public ScanReport Visit(Action<Entry> accept, CancellationToken stop, string under = ".")
     {
         stop.ThrowIfCancellationRequested();
         string? error = RootValidation.Validate(root, out RootPath validated);
@@ -11,6 +11,6 @@ internal sealed class DiskSource(string root) : IEntrySource
 
         var traversal = new DirectoryTraversal(validated, new FindFirstFactory().Create(),
             excludeDirectoryNames: true, stop);
-        return traversal.VisitTree("", depth: 0, accept);
+        return traversal.VisitTree("", depth: 0, accept, under);
     }
 }

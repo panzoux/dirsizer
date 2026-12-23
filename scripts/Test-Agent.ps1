@@ -92,13 +92,13 @@ function ConvertTo-Canonical($Value) {
 }
 
 function Assert-Response($Actual, $Expected, [string]$Source = 'scan', $Reason = $null) {
-    $required = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason')
+    $required = @('v','code','items','matched','truncated','skipped','source','generation','ageMs','reason','excluded','notice')
     $names = @($Actual.Keys)
     if ($names.Count -ne $required.Count -or @($names | Where-Object { $_ -cnotin $required }).Count -ne 0 -or @($required | Where-Object { $_ -cnotin $names }).Count -ne 0) { throw "Unexpected response field names: $($names -join ', ')" }
-    foreach ($key in @('code','matched','skipped','v','generation','ageMs')) {
+    foreach ($key in @('code','matched','skipped','v','generation','ageMs','excluded')) {
         if ($Actual[$key] -isnot [long] -and $Actual[$key] -isnot [int]) { throw "Response '$key' must be an integer." }
     }
-    foreach ($key in @('code','matched','truncated','skipped','items')) {
+    foreach ($key in @('code','matched','truncated','skipped','items','excluded','notice')) {
         $a = ConvertTo-Canonical $Actual[$key]; $e = ConvertTo-Canonical $Expected[$key]
         if ($a -cne $e) { throw "Response '$key' mismatch. expected=$e actual=$a" }
     }
@@ -107,7 +107,7 @@ function Assert-Response($Actual, $Expected, [string]$Source = 'scan', $Reason =
 
 function Assert-Failure($Run, [int]$Code, [string]$Reason) {
     if ($Run.ExitCode -ne $Code) { throw "CLI exit $($Run.ExitCode), expected ${Code}: $($Run.Stderr)" }
-    $expected = @{ code=$Code; matched=0; truncated=$false; skipped=0; items=@() }
+    $expected = @{ code=$Code; matched=0; truncated=$false; skipped=0; items=@(); excluded=0; notice=$null }
     Assert-Response (Read-JsonLine $Run.Bytes) $expected 'none' $Reason
 }
 

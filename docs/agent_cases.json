@@ -39,7 +39,9 @@
             "path": "src/b.cs",
             "bytes": 2
           }
-        ]
+        ],
+        "excluded": 1,
+        "notice": null
       }
     },
     {
@@ -66,7 +68,9 @@
             "path": "src/sub/日本.cs",
             "bytes": 5
           }
-        ]
+        ],
+        "excluded": 6,
+        "notice": null
       }
     },
     {
@@ -95,7 +99,9 @@
             "files": 1,
             "bytes": 1
           }
-        ]
+        ],
+        "excluded": 6,
+        "notice": null
       }
     },
     {
@@ -120,7 +126,9 @@
             "files": 1,
             "bytes": 4
           }
-        ]
+        ],
+        "excluded": 1,
+        "notice": null
       }
     },
     {
@@ -150,7 +158,9 @@
             "path": "src2/Z.cs",
             "bytes": 1
           }
-        ]
+        ],
+        "excluded": 6,
+        "notice": null
       }
     },
     {
@@ -163,7 +173,41 @@
         "matched": 0,
         "truncated": false,
         "skipped": 0,
-        "items": []
+        "items": [],
+        "excluded": 6,
+        "notice": null
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs",
+        "under": "bin"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 0,
+        "truncated": false,
+        "skipped": 0,
+        "items": [],
+        "excluded": 0,
+        "notice": "under_excluded"
+      }
+    },
+    {
+      "request": {
+        "op": "find",
+        "name": "*.cs",
+        "under": "missing"
+      },
+      "expected": {
+        "code": 0,
+        "matched": 0,
+        "truncated": false,
+        "skipped": 0,
+        "items": [],
+        "excluded": 0,
+        "notice": "under_not_found"
       }
     }
   ],
