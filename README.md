@@ -235,7 +235,7 @@ If available physical memory falls below 512 MiB or cannot be measured, `serve` 
 claude mcp add --scope user dirsizer -- C:\Tools\dirsizer-agent.exe mcp --root .
 ```
 
-Other clients take the same command and arguments in their own settings. `--root .` is the directory in which the client starts the server; if that is not the project, give an absolute path. The server takes the options of `serve`, but `--cache` defaults to `idle`: the index is released 60 seconds after the last search. Register a copy outside `artifacts`, because Windows locks the file while a client is using it.
+You can also give [these setup instructions](docs/agent_setup.md) to your AI assistant. `scripts\release-agent.ps1` builds a ZIP that contains the executable and the instructions. Other clients take the same command and arguments in their own settings. `--root .` is the directory in which the client starts the server; if that is not the project, give an absolute path. The server takes the options of `serve`, but `--cache` defaults to `idle`: the index is released 60 seconds after the last search. Register a copy outside `artifacts`, because Windows locks the file while a client is using it.
 
 The server supports protocol version 2026-07-28, and 2025-11-25, 2025-06-18 and 2024-11-05 for clients that start with `initialize`.
 
