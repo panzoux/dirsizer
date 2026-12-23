@@ -357,6 +357,13 @@ function Assert-Mcp([string]$Exe, [string]$Root) {
         if ($run.ExitCode -ne $bad[1] -or $run.Bytes.Length -ne 0) { throw 'A failed MCP start must leave stdout empty.' }
     }
 }
+# Without elevation, a recursive .NET delete reports "access denied" for a tree that contains a junction.
+function Remove-Junctions([string]$Path) {
+    $links = [IO.EnumerationOptions]@{ RecurseSubdirectories=$true; AttributesToSkip=0 }
+    foreach ($link in [IO.Directory]::GetDirectories($Path, '*', $links)) {
+        if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link) }
+    }
+}
 # Random changes on a real NTFS tree. After each round the kept index must equal a separate one-shot scan.
 function Assert-SessionRefresh([string]$Exe, [int]$Seconds = 35) {
     $base = Join-Path $artifactRoot ('dirsizer-agent-refresh-' + [guid]::NewGuid().ToString('N'))
@@ -393,7 +400,7 @@ function Assert-SessionRefresh([string]$Exe, [int]$Seconds = 35) {
                         3 { if ($file -and $files.Count -gt 20) { [IO.File]::Delete($file) } }
                         4 { if ($file -and $free) { [IO.File]::Move($file, $target) } }
                         5 { if ($canMove) { [IO.Directory]::Move($moving, $target) } }
-                        6 { if ($moving -ne $root -and $files.Count -gt 40) { [IO.Directory]::Delete($moving, $true) } }
+                        6 { if ($moving -ne $root -and $files.Count -gt 40) { Remove-Junctions $moving; [IO.Directory]::Delete($moving, $true) } }
                         7 { [IO.File]::WriteAllText((Join-Path $dir '.gitignore'), @('n1','*.txt','!n2',"e1/`nn3",'','/sub')[$random.Next(6)]) }
                         8 { # Leave the tree and come back under another name.
                             if ($canMove) { $away = Join-Path $outside $name; [IO.Directory]::Move($moving, $away); [IO.File]::WriteAllText((Join-Path $away 'away.cs'), 'y'); [IO.Directory]::Move($away, $target) } }
@@ -418,9 +425,7 @@ function Assert-SessionRefresh([string]$Exe, [int]$Seconds = 35) {
         Write-Output "PASS: $rounds random rounds equal a full scan (seed $seed, update $($sources.update), hit $($sources.hit), build $($sources.build))"
     } finally {
         if ([IO.Directory]::Exists($root)) {
-            foreach ($link in [IO.Directory]::GetDirectories($root, '*', [IO.EnumerationOptions]@{ RecurseSubdirectories=$true; AttributesToSkip=0 })) {
-                if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link) }
-            }
+            Remove-Junctions $root
         }
         Remove-OwnedDirectory $base $artifactRoot 'dirsizer-agent-refresh-'
     }
