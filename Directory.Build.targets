@@ -4,4 +4,11 @@
   <ItemGroup>
     <Using Remove="System.Linq" />
   </ItemGroup>
+  <!-- SDK 8.0.425 selects ILCompiler 8.0.31, whose runtime has GHSA-p3jp-9v83-76w9 (fixed in 8.0.33). The compiler package
+       also supplies the runtime that is linked into each executable. An SDK that selects a newer version keeps its own. -->
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler">
+      <ILCompilerPackVersion Condition="'%(TargetFramework)' == 'net8.0' and $([MSBuild]::VersionLessThan('%(ILCompilerPackVersion)', '8.0.34'))">8.0.34</ILCompilerPackVersion>
+    </KnownILCompilerPack>
+  </ItemGroup>
 </Project>
