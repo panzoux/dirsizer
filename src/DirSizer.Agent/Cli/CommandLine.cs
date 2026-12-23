@@ -13,15 +13,16 @@ internal sealed record CliCommand(
     string Cache = "off",
     int BudgetMiB = 64,
     int IdleSeconds = 60,
-    UsageOptions? Usage = null);
+    UsageOptions? Usage = null,
+    bool Gitignore = true);
 
 internal static class CommandLine
 {
     internal const string Help = """
-        dirsizer-agent find <name-glob> [--path-filter <glob>] [--under <dir>] [--limit N] [--root <dir>]
-        dirsizer-agent map [--depth N] [--under <dir>] [--limit N] [--root <dir>]
+        dirsizer-agent find <name-glob> [--path-filter <glob>] [--under <dir>] [--limit N] [--root <dir>] [--gitignore on|off]
+        dirsizer-agent map [--depth N] [--under <dir>] [--limit N] [--root <dir>] [--gitignore on|off]
         dirsizer-agent usage [--sort allocated|logical] [--limit N] [--root <dir>]
-        dirsizer-agent serve --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N]
+        dirsizer-agent serve --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N] [--gitignore on|off]
         dirsizer-agent --help | --self-test
         """;
 
@@ -65,6 +66,7 @@ internal static class CommandLine
         int limit = Request.DefaultLimit;
         UsageSort sort = UsageSort.Allocated;
         string cache = "off";
+        bool gitignore = true;
         int? budget = null;
         int? idleSeconds = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -104,6 +106,9 @@ internal static class CommandLine
                 case "--cache" when kind == CommandKind.Serve && value is ("off" or "idle" or "keep"):
                     cache = value;
                     break;
+                case "--gitignore" when kind != CommandKind.Usage && value is ("on" or "off"):
+                    gitignore = value == "on";
+                    break;
                 case "--budget-mib" when kind == CommandKind.Serve:
                     if (!TryReadInt(value, out int parsedBudget) || parsedBudget is < 16 or > 512)
                         return null;
@@ -124,7 +129,7 @@ internal static class CommandLine
             if (root is null || (budget.HasValue && cache == "off") || (idleSeconds.HasValue && cache != "idle"))
                 return null;
             return new CliCommand(kind, Root: root, Cache: cache,
-                BudgetMiB: budget ?? 64, IdleSeconds: idleSeconds ?? 60);
+                BudgetMiB: budget ?? 64, IdleSeconds: idleSeconds ?? 60, Gitignore: gitignore);
         }
 
         if (kind == CommandKind.Usage)
@@ -133,7 +138,7 @@ internal static class CommandLine
                 : null;
 
         return RequestValidation.TryNormalize(request with { Limit = limit }, out Request normalized)
-            ? new CliCommand(kind, normalized, root ?? ".")
+            ? new CliCommand(kind, normalized, root ?? ".", Gitignore: gitignore)
             : null;
     }
 

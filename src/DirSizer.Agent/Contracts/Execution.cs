@@ -1,6 +1,7 @@
 namespace DirSizer.Agent;
 
-// Excluded marks a directory skipped by name. It is reported once and its contents are never read.
+// Excluded marks a directory skipped by name, or a file or directory skipped by .gitignore. It is reported once,
+// is never a result, and a directory's contents are never read.
 internal readonly record struct Entry(string RelativePath, bool IsDirectory, long Bytes, bool Excluded = false);
 internal readonly record struct ScanReport(int Skipped, string? Error);
 

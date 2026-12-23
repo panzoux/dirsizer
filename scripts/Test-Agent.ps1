@@ -111,10 +111,10 @@ function Assert-Failure($Run, [int]$Code, [string]$Reason) {
     Assert-Response (Read-JsonLine $Run.Bytes) $expected 'none' $Reason
 }
 
-function Start-AgentSession([string]$Path, [string]$Root, [string]$Cache, [int]$IdleSec = 60, [int]$BudgetMiB = 16) {
+function Start-AgentSession([string]$Path, [string]$Root, [string]$Cache, [int]$IdleSec = 60, [int]$BudgetMiB = 16, [string]$GitIgnore = 'on') {
     $psi = [Diagnostics.ProcessStartInfo]::new(); $psi.FileName = $Path; $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $false
-    foreach ($arg in @('serve','--root',$Root,'--cache',$Cache)) { [void]$psi.ArgumentList.Add($arg) }
+    foreach ($arg in @('serve','--root',$Root,'--cache',$Cache,'--gitignore',$GitIgnore)) { [void]$psi.ArgumentList.Add($arg) }
     if ($Cache -eq 'idle') { [void]$psi.ArgumentList.Add('--idle-sec'); [void]$psi.ArgumentList.Add([string]$IdleSec) }
     if ($Cache -ne 'off') { [void]$psi.ArgumentList.Add('--budget-mib'); [void]$psi.ArgumentList.Add([string]$BudgetMiB) }
     $p = [Diagnostics.Process]::new(); $p.StartInfo = $psi
@@ -173,6 +173,50 @@ function New-SessionFind([string]$Name='*.cs', [string]$Under=$null, [bool]$Fres
 function Assert-SessionItems($Response, $Expected, [string]$Source, [int]$Generation) {
     if ($Response.code -ne 0 -or $Response.source -cne $Source -or $Response.generation -ne $Generation -or $Response.reason -ne $null) { throw "Unexpected session metadata: $(ConvertTo-Json $Response -Compress -Depth 20)" }
     if ((ConvertTo-Canonical $Response.items) -cne (ConvertTo-Canonical $Expected)) { throw 'Session item set differs from expected.' }
+}
+function Assert-GitIgnore([string]$Exe) {
+    # Git itself is the reference: untracked files left after applying only the .gitignore files.
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Output 'SKIPPED: .gitignore comparison (git not found)'; return }
+    $repo = Join-Path $artifactRoot ('dirsizer-agent-git-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $files = '!first.tmp','a.tmp','keep.tmp','a.log','x/a.LOG','x/keep.log','x/y/b.log','out/a.cs','x/out/a.cs','only','x/only',
+            'doc/a.txt','doc/x/a.txt','deep/a/b/c.cs','deep/c.cs','Debug/a.cs','x/debug/a.cs','ax/file','bx/file','sp ace','#hash','x/#hash',
+            'q1.dat','q12.dat','logs/1/keep.cs','logs/keep.cs','日本/語.cs','x/日本語.txt','x/y/local','x/local','partial/no.cs','partial/yes.cs'
+        foreach ($file in $files) {
+            $path = Join-Path $repo $file
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            [IO.File]::WriteAllText($path, 'x')
+        }
+        $text = "# comment`n*.tmp`r`n!keep.tmp`n*.log`nout/`n/only`ndoc/*.txt`ndeep/**/c.cs`n[Dd]ebug`n[!b-z]x/`nsp\ ace  `n\#hash`nq?.dat`nlogs/**`n!logs/keep.cs`n日本/`npartial/*`n!partial/yes.cs`n"
+        [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), $text)
+        [IO.File]::WriteAllText((Join-Path $repo 'x/.gitignore'), "!keep.log`n/local`n")
+        & git -C $repo init -q
+        if ($LASTEXITCODE -ne 0) { throw 'git init failed.' }
+        foreach ($sub in '', 'x') {
+            $root = if ($sub) { Join-Path $repo $sub } else { $repo }
+            $previous = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+                $expected = @((& git -C $root ls-files --others --exclude-per-directory=.gitignore -z) -join '' -split "`0" | Where-Object { $_ })
+            } finally { [Console]::OutputEncoding = $previous }
+            if ($expected.Count -lt 3) { throw 'git returned too few files for a meaningful comparison.' }
+            $on = Read-JsonLine (Invoke-Agent $Exe @('find','*','--limit','200','--root',$root)).Bytes
+            $actual = @($on.items | ForEach-Object { $_.path })
+            $difference = @(Compare-Object @($expected | Sort-Object) @($actual | Sort-Object) -CaseSensitive)
+            if ($difference.Count) { throw ".gitignore result differs from git under '$sub': $($difference | ForEach-Object { $_.SideIndicator + $_.InputObject })" }
+            if ($on.excluded -lt 1) { throw 'Ignored entries were not counted.' }
+        }
+        $off = Read-JsonLine (Invoke-Agent $Exe @('find','*','--limit','200','--root',$repo,'--gitignore','off')).Bytes
+        if ($off.matched -ne $files.Count + 2) { throw "--gitignore off returned $($off.matched) files, expected $($files.Count + 2)." }
+        foreach ($setting in 'on', 'off') {
+            $p = Start-AgentSession $Exe $repo 'off' -GitIgnore $setting
+            try {
+                $whole = Send-SessionLine $p '{"op":"find","name":"*"}'
+                if (($setting -eq 'off') -ne ($whole.matched -eq $off.matched)) { throw "serve --gitignore $setting returned $($whole.matched) files." }
+            } finally { Stop-AgentSession $p; $p.Dispose() }
+        }
+        Write-Output 'PASS: .gitignore results equal git, from the repository and from a subdirectory'
+    } finally { Remove-OwnedDirectory $repo $artifactRoot 'dirsizer-agent-git-' }
 }
 function Assert-SessionOff([string]$Exe, [string]$Root) {
     $p=Start-AgentSession $Exe $Root 'off'
@@ -459,6 +503,7 @@ try {
         $expectedReason = if ($check.ContainsKey('Reason')) { $check.Reason } else { 'invalid_request' }
         Assert-Failure (Invoke-Agent $Exe $check.Args) $check.Code $expectedReason
     }
+    Assert-GitIgnore $Exe
     Write-Output "PASS: $($spec.cases.Count) valid fixture cases and $($invalidChecks + $checks.Count) CLI rejection checks"
 } catch {
     if ($_.Exception.Message.StartsWith('BLOCKED_PRESSURE:', [StringComparison]::Ordinal)) {

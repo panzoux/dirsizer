@@ -1,6 +1,6 @@
 namespace DirSizer.Agent;
 
-// Tracks whether the requested under directory was seen, and how many directories below it were excluded by name.
+// Tracks whether the requested under directory was seen, and how many entries below it were excluded.
 // It works from entries alone, so a pruned scan, an index build and an index replay give the same answer.
 internal sealed class UnderScope(string under)
 {
@@ -9,18 +9,17 @@ internal sealed class UnderScope(string under)
 
     internal long Excluded { get; private set; }
 
-    // Returns true for an excluded directory, which queries must not treat as a result.
+    // Returns true for an excluded entry, which queries must not treat as a result.
     internal bool Observe(Entry entry)
     {
-        if (!entry.IsDirectory) return false;
         if (!entry.Excluded)
         {
-            found = found || IsSame(entry.RelativePath, under);
+            found = found || entry.IsDirectory && IsSame(entry.RelativePath, under);
             return false;
         }
 
         if (FindQuery.IsAtOrUnder(entry.RelativePath, under)) Excluded++;
-        else if (IsSame(entry.RelativePath, under) || FindQuery.IsAtOrUnder(under, entry.RelativePath)) insideExcluded = true;
+        else if (entry.IsDirectory && (IsSame(entry.RelativePath, under) || FindQuery.IsAtOrUnder(under, entry.RelativePath))) insideExcluded = true;
         return true;
     }
 

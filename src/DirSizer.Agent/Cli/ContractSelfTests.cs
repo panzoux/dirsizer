@@ -25,6 +25,13 @@ internal static class ContractSelfTests
         Check(CommandLine.Parse(["find", "--literal.cs", "--under", "--src", "--root", "--repo"])
             == new CliCommand(CommandKind.Find, new Request("find", "--literal.cs", Under: "--src"), "--repo"),
             "option-like literals");
+        foreach (string[] args in new string[][] { ["find", "*"], ["map"], ["serve", "--root", "."] })
+        {
+            Check(CommandLine.Parse(args)!.Gitignore && CommandLine.Parse([.. args, "--gitignore", "on"])!.Gitignore
+                && !CommandLine.Parse([.. args, "--gitignore", "off"])!.Gitignore, $"{args[0]} gitignore option");
+            Check(CommandLine.Parse([.. args, "--gitignore", "no"]) is null, $"{args[0]} rejects other gitignore values");
+        }
+        Check(CommandLine.Parse(["usage", "--gitignore", "off"]) is null, "usage always counts ignored files");
         Check(CommandLine.Parse(["serve", "--root", "."]) == new CliCommand(CommandKind.Serve), "serve defaults");
         Check(CommandLine.Parse(["serve", "--idle-sec", "5", "--cache", "idle", "--root", ".",
             "--budget-mib", "16"]) == new CliCommand(CommandKind.Serve, Cache: "idle", BudgetMiB: 16,

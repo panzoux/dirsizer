@@ -104,11 +104,12 @@ internal static class QuerySelfTests
     private static void CheckExclusions()
     {
         Entry[] entries = [new("bin", true, 0, Excluded: true), new("src", true, 0), new("src/obj", true, 0, Excluded: true),
-            new("src2", true, 0), new("src2/bin", true, 0, Excluded: true)];
+            new("src2", true, 0), new("src2/bin", true, 0, Excluded: true),
+            new("src2/a.log", false, 1, Excluded: true)];
         (string Under, long Excluded, string? Notice)[] cases =
         [
-            (".", 3, null), ("SRC", 1, null), ("src/obj", 0, "under_excluded"), ("BIN/debug", 0, "under_excluded"),
-            ("bi", 0, "under_not_found"), ("src/missing", 0, "under_not_found")
+            (".", 4, null), ("SRC", 1, null), ("src/obj", 0, "under_excluded"), ("BIN/debug", 0, "under_excluded"),
+            ("bi", 0, "under_not_found"), ("src2", 2, null), ("src2/a.log", 0, "under_not_found"), ("src/missing", 0, "under_not_found")
         ];
         foreach (var (under, excluded, notice) in cases)
             foreach (Request request in new[] { new Request("find", "*", Under: under), new Request("map", Under: under) })
@@ -117,7 +118,9 @@ internal static class QuerySelfTests
                 Check(response.Code == 0 && response.Excluded == excluded && response.Notice == notice,
                     $"{request.Op} exclusions under {under}");
             }
+        Check(Execute(new Request("find", "*"), entries).Matched == 0, "find omits excluded files");
         Response map = Execute(new Request("map"), entries);
+        Check(map.Items[1].Files == 0, "map does not count excluded files");
         Check(map.Matched == 2 && map.Items is [{ Path: "src" }, { Path: "src2" }], "map omits excluded directories");
         Response partial = QueryFactory.Create(new Request("find", "*", Under: "denied/x")).Finish(new ScanReport(1, null));
         Check(partial.Code == 3 && partial.Notice is null, "an incomplete scan does not claim that under is missing");

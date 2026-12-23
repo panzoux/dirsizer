@@ -17,7 +17,7 @@ internal sealed class ProcessWorker : IWorker, IWorkerExitStatus
     public int Pid => process.Id;
     public bool HasExited => process.HasExited;
 
-    internal static ProcessWorker Start(string executable, string root)
+    internal static ProcessWorker Start(string executable, string root, bool gitignore)
     {
         if (!Path.IsPathFullyQualified(executable)
             || string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
@@ -34,6 +34,7 @@ internal sealed class ProcessWorker : IWorker, IWorkerExitStatus
         };
         info.ArgumentList.Add(CommandArgument);
         info.ArgumentList.Add(root);
+        info.ArgumentList.Add(gitignore ? "on" : "off");
         Process process = Process.Start(info) ?? throw new InvalidOperationException("Could not start the agent worker.");
         return new ProcessWorker(process);
     }

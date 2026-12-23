@@ -208,7 +208,9 @@ From the repository root, use the same `$agent` executable to find files by name
 & $agent map --root . --depth 2 --limit 30
 ```
 
-Each search response also has `excluded`, the number of directories below `--under` skipped by name (`.git`, `bin`, `obj`, `node_modules`, `artifacts`, `dist`). If it is not 0, a result with no matches does not prove that the file is absent. `notice` is `under_excluded` when `--under` is one of those directories or inside one, and `under_not_found` when it was not found; it is otherwise `null`. To search an excluded directory, pass it as `--root`. One-shot and uncached searches open only the directories on the `--under` path and below it.
+Each search response also has `excluded`, the number of entries below `--under` that were skipped: directories named `.git`, `bin`, `obj`, `node_modules`, `artifacts` or `dist`, and files and directories ignored by `.gitignore`. If it is not 0, a result with no matches does not prove that the file is absent. `notice` is `under_excluded` when `--under` is a skipped directory or inside one, and `under_not_found` when it was not found; it is otherwise `null`. To search an excluded directory, pass it as `--root`. If its files match an ignore rule themselves, add `--gitignore off`. One-shot and uncached searches open only the directories on the `--under` path and below it.
+
+Inside a Git repository, `find` and `map` follow the `.gitignore` files and do not open ignored directories. As in ripgrep, a tracked file that matches a rule is skipped too. `.git/info/exclude` and the global excludes file are not read. Use `--gitignore off` to include ignored files; for `serve` it is set at startup.
 
 `serve` takes one JSON request per line on stdin and returns one JSON response per line on stdout (NDJSON). The root stays fixed for the session. The default, `--cache off`, scans for each query and discards the worker before replying. For repeated queries against the same root, `--cache idle` can retain an in-memory index. This PowerShell pipeline sends requests to one session and closes stdin when it finishes.
 

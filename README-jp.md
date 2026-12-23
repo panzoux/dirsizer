@@ -197,7 +197,9 @@ $agent = '.\artifacts\publish\DirSizer.Agent\release_win-x64\dirsizer-agent.exe'
 & $agent map --root . --depth 2 --limit 30
 ```
 
-検索の応答には、`--under` の下で名前により除外したディレクトリ数 `excluded` も含まれます（対象は `.git`、`bin`、`obj`、`node_modules`、`artifacts`、`dist`）。0 でなければ、一致が 0 件でもファイルが存在しないとは限りません。`notice` は、`--under` が除外ディレクトリ自身かその中なら `under_excluded`、見つからなければ `under_not_found`、それ以外は `null` です。除外ディレクトリの中を検索するには `--root` に指定します。単発検索とキャッシュなしの検索では、`--under` までの経路とその下だけを開きます。
+検索の応答には、`--under` の下で除外した項目数 `excluded` も含まれます。対象は、名前が `.git`、`bin`、`obj`、`node_modules`、`artifacts`、`dist` のディレクトリと、`.gitignore` で無視されるファイル・ディレクトリです。0 でなければ、一致が 0 件でもファイルが存在しないとは限りません。`notice` は、`--under` が除外ディレクトリ自身かその中なら `under_excluded`、見つからなければ `under_not_found`、それ以外は `null` です。除外ディレクトリの中を検索するには `--root` に指定します。中のファイル自体も無視の規則に一致する場合は `--gitignore off` を付けてください。単発検索とキャッシュなしの検索では、`--under` までの経路とその下だけを開きます。
+
+Git リポジトリの中では、`find` と `map` は `.gitignore` に従い、無視されるディレクトリを開きません。ripgrep と同じく、追跡済みのファイルでも規則に一致すれば除外します。`.git/info/exclude` と全体設定の除外ファイルは読みません。無視されるファイルも含めるには `--gitignore off` を指定します。`serve` では起動時に指定します。
 
 `serve` は標準入力から JSON を 1 行ずつ受け取り、要求ごとに標準出力へ JSON 1 行を返します（NDJSON）。走査ルートはセッションの開始時に固定されます。既定の `--cache off` は要求ごとに走査し、ワーカーを終了してから応答します。同じルートを繰り返し調べる場合は、`--cache idle` で索引をメモリに保持できます。次の PowerShell パイプラインは 1 つのセッションに要求を送り、完了すると標準入力を閉じます。
 

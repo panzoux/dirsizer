@@ -30,6 +30,7 @@ internal static class Program
                 {
                     ContractSelfTests.Run();
                     ScanSelfTests.Run();
+                    IgnoreSelfTests.Run();
                     QuerySelfTests.Run();
                     CacheSelfTests.Run();
                     SessionSelfTests.Run();
@@ -46,7 +47,7 @@ internal static class Program
                 }
             case CommandKind.Find:
             case CommandKind.Map:
-                return WriteResponse(RunQuery(command.Request!, command.Root));
+                return WriteResponse(RunQuery(command.Request!, command.Root, command.Gitignore));
             case CommandKind.Usage:
                 return WriteResponse(UsageResponse.FromResult(RunUsage(command.Root, command.Usage!)));
             case CommandKind.Serve:
@@ -90,7 +91,7 @@ internal static class Program
             using Stream output = Console.OpenStandardOutput();
             var session = new AgentSession(command.Cache, command.BudgetMiB * 1024L * 1024,
                 TimeSpan.FromSeconds(command.IdleSeconds), TimeProvider.System, AvailableMemory.ReadBytes,
-                () => ProcessWorker.Start(executable, root.Display));
+                () => ProcessWorker.Start(executable, root.Display, command.Gitignore));
             return await SessionProtocol.RunAsync(input, output, session).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -102,9 +103,9 @@ internal static class Program
 
     private static async Task<int> RunWorkerAsync(string[] args)
     {
-        if (args.Length != 2 || string.IsNullOrWhiteSpace(args[1]) || !Console.IsInputRedirected || !Console.IsOutputRedirected)
+        if (args.Length != 3 || string.IsNullOrWhiteSpace(args[1]) || args[2] is not ("on" or "off") || !Console.IsInputRedirected || !Console.IsOutputRedirected)
         {
-            Console.Error.WriteLine("The internal worker requires a root and redirected standard input and output.");
+            Console.Error.WriteLine("The internal worker requires a root, a gitignore setting, and redirected standard input and output.");
             return 2;
         }
 
@@ -112,7 +113,7 @@ internal static class Program
         {
             using Stream input = Console.OpenStandardInput();
             using Stream output = Console.OpenStandardOutput();
-            var engine = new WorkerEngine(new DiskSource(args[1]));
+            var engine = new WorkerEngine(new DiskSource(args[1], gitignore: args[2] == "on"));
             await WorkerProtocol.RunAsync(input, output, engine.Execute).ConfigureAwait(false);
             return 0;
         }
@@ -123,12 +124,12 @@ internal static class Program
         }
     }
 
-    private static Response RunQuery(Request request, string root)
+    private static Response RunQuery(Request request, string root, bool gitignore)
     {
         Response response;
         try
         {
-            var source = new DiskSource(root);
+            var source = new DiskSource(root, gitignore);
             IQuery query = QueryFactory.Create(request);
             ScanReport scan = source.Visit(query.Accept, CancellationToken.None, request.Under);
             response = query.Finish(scan);
@@ -143,7 +144,7 @@ internal static class Program
         if (response.Notice == "under_not_found")
             Console.Error.WriteLine("The --under directory was not found in the scanned tree.");
         else if (response.Notice == "under_excluded")
-            Console.Error.WriteLine("The --under directory is excluded by name. Pass it as --root to search it.");
+            Console.Error.WriteLine("The --under directory is excluded by name or by .gitignore. Pass it as --root to search it, with --gitignore off if its files are ignored too.");
         return response;
     }
 
