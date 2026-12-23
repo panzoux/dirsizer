@@ -19,7 +19,7 @@ which empties the NTFS cache for that volume.
 
 ## Ground rules for the executing agent
 
-- Run every command with the **PowerShell tool** from the repository root (`C:\Users\user\source\repos\panzoux\dirsizer`),
+- Run every command with the **PowerShell tool** from the repository root (`<repo>`),
   in an **elevated** shell. Check with `([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')`.
   It must print `True`. If it prints `False`, stop and ask the user to run the remaining steps from an elevated window.
 - Create a branch first: `git checkout -b feature/i1-finish-scanner`. Never push unless asked. Commit messages end with
@@ -436,14 +436,14 @@ Cold cache on C:. Only the first scan after a reboot is cold, so each tool needs
 reboot, run the one command as the first thing in an elevated PowerShell:
 
 ```powershell
-cd C:\Users\user\source\repos\panzoux\dirsizer
+cd <repo>
 dotnet artifacts\bin\DirSizer.Fsctl\release_win-x64\dirsizer-fsctl.dll C: --benchmark > $null 2> $env:TEMP\cold-fsctl.txt
 ```
 
 reboot, then:
 
 ```powershell
-cd C:\Users\user\source\repos\panzoux\dirsizer
+cd <repo>
 dotnet artifacts\bin\DirSizer.Bulk\release_win-x64\dirsizer-mft.dll C: --benchmark > $null 2> $env:TEMP\cold-mft.txt
 ```
 

@@ -22,7 +22,7 @@ end-to-end scripts on the disposable `T:` volume.
 
 - Work on branch `feature/index-in-dirsizer` (it exists and holds the spec). Never push unless asked. End commit
   messages with the attribution line from the session's instructions.
-- Run commands with the **PowerShell tool** from `C:\Users\user\source\repos\panzoux\dirsizer`. Use absolute paths
+- Run commands with the **PowerShell tool** from `<repo>`. Use absolute paths
   in .NET calls (`[IO.File]::...`): .NET's current directory is not PowerShell's location.
 - **Elevation:** Tasks 8, 9, 11 (steps 2-3) open volumes. Check with
   `([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')`.
