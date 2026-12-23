@@ -199,6 +199,41 @@ Each row covers a top-level directory and its descendants. Files directly under 
 
 Logical bytes count each hard-link name. Allocated bytes count each file once per row and once in the overall totals, so adding the rows can exceed the overall allocation. `sharedBytes` identifies allocation for files with multiple hard links, including links outside the scan. The space actually freed by deletion depends on those links and other filesystem conditions. [Usage design](docs/design_usage.md)
 
+### One-shot queries and sessions
+
+From the repository root, use the same `$agent` executable to find files by name or map directories up to a given depth. Each command scans the root and returns one JSON line.
+
+```powershell
+& $agent find '*.cs' --root . --limit 30
+& $agent map --root . --depth 2 --limit 30
+```
+
+`serve` takes one JSON request per line on stdin and returns one JSON response per line on stdout (NDJSON). The root stays fixed for the session. The default, `--cache off`, scans for each query and discards the worker before replying. For repeated queries against the same root, `--cache idle` can retain an in-memory index. This PowerShell pipeline sends requests to one session and closes stdin when it finishes.
+
+```powershell
+@(
+    '{"op":"find","name":"*.cs","limit":30}'
+    '{"op":"map","depth":2,"limit":30}'
+    '{"op":"find","name":"*.cs","limit":30,"fresh":true}'
+    '{"op":"release"}'
+) | & $agent serve --root . --cache idle
+```
+
+A cache hit (`"source":"hit"`) can return old results after files are added, deleted or renamed. Send `"fresh":true` with a `find` or `map` request after changes or when you need to check what is on disk. This discards the old index and scans again. Idle mode releases the index and its worker 60 seconds after the last query response by default. Send `{"op":"release"}` to free them immediately and keep the session open, or close stdin (EOF) to end the session and free them.
+
+If available physical memory falls below 512 MiB or cannot be measured, `serve` releases the index and uses scans until memory recovers (`"reason":"pressure"` when applicable). A request already running can finish before release. If the index exceeds its budget (64 MiB by default), the query continues as a scan (`"reason":"budget"`). A later `release` or `fresh` request lets the session try building the index again. [Agent design](docs/design_agent.md)
+
+### Cache benchmark
+
+On an Intel Core i5-7300U with 8,082 MiB RAM and Windows 10.0.19045 x64, a Release Native AOT build ran `find '*.cs'` with a limit of 30 against 100,000 one-byte files (10% `.cs`). The OS file cache was warm. The first request was recorded separately, followed by 30 timed repetitions per case. Times measure from sending the request to reading the response.
+
+| `serve` case | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| `off` scan | 264.69 | 344.22 |
+| `keep` cache hit | 9.66 | 14.09 |
+
+The median `idle` index build took 295.95 ms. Combining the measured `idle` build and `keep` cache hit medians gives a two-request break-even estimate against repeated `off` scans. This break-even point applies to this fixture and machine. `off` remains the default.
+
 ## dirsizer.exe (the unified entry point)
 
 `dirsizer.exe` picks the best available, validated scan strategy for the path automatically -- the user

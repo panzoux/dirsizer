@@ -375,11 +375,12 @@ function Assert-SessionBudget([string]$Exe,[string]$Parent) {
         $p=Start-AgentSession $Exe $root 'keep' 60 16
         $r=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000
         if ($r.source -cne 'scan' -or $r.reason -cne 'budget' -or $r.code -ne 0 -or $r.items.Count -ne 1 -or $r.matched -ne 4500) { throw "Budget overflow was not surfaced correctly: $(ConvertTo-Json $r -Compress -Depth 10)" }
-        foreach($dir in [IO.Directory]::GetDirectories($root)){[IO.Directory]::Delete($dir,$true)}
+        foreach ($dir in [IO.Directory]::GetDirectories($root)) { Remove-OwnedDirectory $dir $root 'd00' }
         [IO.File]::WriteAllText((Join-Path $root 'single.cs'),'x')
         $again=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000
-        Assert-RetentionResponse $again 'scan' 0 'suppressed budget retry'
-        if ($again.reason -cne 'budget' -or $again.matched -ne 1 -or $again.items[0].path -cne 'single.cs') { throw 'Budget suppression did not preserve complete scan results after tree shrank.' }
+        if ($again.code -ne 0 -or $again.source -cne 'scan' -or $again.generation -ne 0 -or $again.reason -cne 'budget' -or $again.matched -ne 1 -or $again.items[0].path -cne 'single.cs') {
+            throw 'Budget suppression did not preserve complete scan results after tree shrank.'
+        }
         $released=Send-SessionLine $p '{"op":"release"}'
         if ($released.workerPid) { throw 'release after budget overflow retained worker.' }
         $retry=Send-SessionLine $p '{"op":"find","name":"*.cs","limit":1}' 120000

@@ -46,8 +46,8 @@
 |[x]|B01|Sol|A05|Cache/ に予算付き Entry ブロック、worker 内の構築・再生・破棄。偽予算で境界ちょうどと1 B不足、partial の非保持、別条件への再生を検証|
 |[x]|B02|Sol|A05|Session/ に親の状態機械と子起動、通信、終了処理。偽時計・偽メモリ・偽子で下記遷移テスト。実子との接続は B03|
 |[x]|B03|Sol|B01,B02|Program.cs で serve と内部 worker を接続。単発実行と AOT 発行物で self-test。標準出力にログを混ぜない。子異常後の復帰を確認|
-|[ ]|B04|Luna|B03|Test-Agent.ps1 に Session モードとプロセス終了検査を追加。scripts/Measure-Agent.ps1 を作り、M2 と計測表を提出|
-|[ ]|B05|Sol|B04|README.md / README-jp.md に実動例、古い結果の扱い、解放方法、実測条件を記載。配布スクリプト変更は別承認。監督が最終回帰を確認|
+|[x]|B04|Luna|B03|Test-Agent.ps1 に Session モードとプロセス終了検査を追加。scripts/Measure-Agent.ps1 を作り、M2 と計測表を提出|
+|[x]|B05|Sol|B04|README.md / README-jp.md に実動例、古い結果の扱い、解放方法、実測条件を記載。配布スクリプト変更は別承認。監督が最終回帰を確認|
 
 ### A01 で合意する最小の内部契約
 
@@ -177,3 +177,23 @@ git diff --check
 |2026-12-23|B04 セッション|実装 `/root/luna_session` / `gpt-6-luna` / medium、監督 `/root`|`d88ef51` + 試験スクリプト修正|BLOCKED|実行で off の6件照合と不正・過大入力からの復帰は PASS。keep、異常終了、idle、予算の各実機試験で `pressure` を観測。保持が解除される `build/pressure` も環境待ちとして扱う。release 応答の世代は終了後の 0 に照合し、次の build で世代が進むことを確認する。`artifacts/agent-review-results/b04-session-phases.log`。|本計測と統合再試験|
 |2026-12-23|B04 計測 / D04|再割当 `/root/sol_measure_finish` と `/root/sol_usage_finish` / `gpt-6.2-sol` / high、監督 `/root`|修正作業|着手|Luna の利用枠に達したため、残っている差し戻しの修正を Sol high に再割当。D04 の初回では圧縮・スパースの API 値が一致したが、`map` が `obj` を返すという試験側の誤った期待で FAIL。|監督が両スクリプトを再実行|
 |2026-12-23|D04|実装 `/root/luna_usage` / `gpt-6-luna` / medium、修正 `/root/sol_usage_finish` / `gpt-6.2-sol` / high、監督 `/root`|`d88ef51` の AOT 発行物|PASS|`scripts/Test-AgentUsage.ps1 -Exe <AOT exe>` → 0、7項目、BLOCKED なし。通常ファイルを別ハンドルで、圧縮・スパースを `GetCompressedFileSizeW` で照合。3→2→1名のハードリンク、空ディレクトリ、obj、junction、find/map の従来動作も実機で一致。API 値、期待値、各 CLI の所要時間は `artifacts/agent-review-results/d04-ec610ceb690749c08d5e4b8978584e42.json`。|D系完了|
+|2026-12-23|B04 / M2|実装 `/root/luna_session` と `/root/luna_measure` / `gpt-6-luna` / medium、修正 `/root/sol_measure_finish` / `gpt-6.2-sol` / high、監督 `/root`|`076347fe154eab7767148f9a15d64baab2b0aa93` の AOT 発行物と統合試験スクリプト|PASS|Native AOT、`--self-test`、M1 CLI 13件 → 0。`Test-Agent.ps1 -Mode Session` → 0。off、不正入力、鮮度、release、EOF・親と子の異常、idle、実予算超過→保持抑止→解放後の再構築を照合。計測 `-Files 10000/100000 -Runs 30` は全7経路で各30標本の成功ログを取得。10万件の初回と1万件の再試行は保持経路で `pressure` により 2、記録を保持。試験木の作成を軽量化し、計時外で計測ホストの割り当てを回収して再試行した。|B05|
+|2026-12-23|B05 / 最終回帰|実装 `/root/sol_readme` / `gpt-6.2-sol` / medium、監督 `/root`|`076347f` の AOT 発行物と最終試験スクリプト|PASS|日英 README の単発 find/map と NDJSON 例を実行 → 0、build→hit→build→release を照合。計測表の hit を実際の `keep` に修正。Git の差分チェック、Agent self-test、fixture、CLI 13件、Session 全経路、D04 実機7項目を再確認。計測の7経路×30標本と各初回を数え直し、中央値、p95、採否、損益分岐を再計算。`artifacts/agent-review-results/final-regression.log`。|対象工程完了|
+
+### M2 計測結果
+
+成功ログは `artifacts/agent-review-results/measure-10000.json` と `measure-100000-retry.json`。1ファイル 1 B、100ファイルごとに1ディレクトリ、10% が `.cs`、`find *.cs --limit 30`、初回は別記し、反復30回から中央値と95パーセンタイル（p95）を算出。Intel Core i5-7300U、物理メモリ 8082 MiB、Windows 10.0.19045 x64、Release Native AOT 0.7.1。OS キャッシュは消去せず、各データセットの実行順、初回、出力バイト、標本値、親子別メモリと解放後の親を JSON に記録。短命で未採取の値は null。
+
+|ファイル数|単発|serve off|idle 初回|hit|release 後の再構築|
+|---:|---:|---:|---:|---:|---:|
+|10,000|49.973 / 70.467|91.110 / 117.828|132.330 / 152.310|1.247 / 1.923|84.758 / 87.376|
+|100,000|246.670 / 328.940|264.687 / 344.224|295.954 / 357.374|9.658 / 14.089|244.127 / 346.806|
+
+上は中央値 / p95（ms）。参考の全件列挙は出力件数が異なるため別表。
+
+|ファイル数|Get-ChildItem|rg|
+|---:|---:|---:|
+|10,000|59.492 / 77.743|66.235 / 92.392|
+|100,000|497.909 / 630.988|334.235 / 438.152|
+
+10万件では hit の中央値は off の約 3.65% で、p95 も短縮。解放後に子が終了することをプロセスハンドルで確認。idle の初回と off・hit の中央値から求めた損益分岐は2回。同一ルートで繰り返す場合に idle を選ぶための暫定条件を満たした。既定は off。圧力で保持を止めた試行は hit 標本に含めず、`measure-100000.json` と `measure-10000-retry.json` に保存した。

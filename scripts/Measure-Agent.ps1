@@ -32,6 +32,22 @@ using System.Threading.Tasks;
 
 public static class DirSizerMeasureIO
 {
+    public static void CreateFixture(string root, int files)
+    {
+        byte[] data = { 120 };
+        for (int first = 0; first < files; first += 100)
+        {
+            string directory = Path.Combine(root, $"d{first / 100:D5}");
+            Directory.CreateDirectory(directory);
+            int count = Math.Min(100, files - first);
+            for (int file = 0; file < count; file++)
+            {
+                string extension = file % 10 == 0 ? ".cs" : ".txt";
+                File.WriteAllBytes(Path.Combine(directory, $"f{file:D3}{extension}"), data);
+            }
+        }
+    }
+
     public static async Task<(long End, byte[] Bytes)> ReadResponse(Stream stream)
     {
         var buffer = new byte[4096];
@@ -299,6 +315,8 @@ function New-MemoryStatistics {
 }
 
 function Invoke-Series([string]$Name, [scriptblock]$Measure) {
+    # Reclaim the harness's prior route allocations before starting the next timer.
+    [GC]::Collect()
     $route = $Name
     $order.Add($route)
     $session = $null
@@ -380,26 +398,18 @@ try {
     [void][IO.Directory]::CreateDirectory($fixture)
     $fixtureCreated = $true
     $folders = [int][Math]::Ceiling($Files / 100.0)
-    $oneByte = [byte[]]@(120)
-    for ($folder = 0; $folder -lt $folders; $folder++) {
-        $dir = Join-Path $fixture ('d{0:D5}' -f $folder)
-        [void][IO.Directory]::CreateDirectory($dir)
-        $count = [Math]::Min(100, $Files - $folder * 100)
-        for ($file = 0; $file -lt $count; $file++) {
-            $extension = if ($file % 10 -eq 0) { '.cs' } else { '.txt' }
-            [IO.File]::WriteAllBytes((Join-Path $dir ('f{0:D3}{1}' -f $file, $extension)), $oneByte)
-        }
-    }
+    [DirSizerMeasureIO]::CreateFixture($fixture, $Files)
     $cs = [int][Math]::Ceiling($Files / 10.0)
     $request = @{ op = 'find'; name = '*.cs'; limit = 30 }
     $singleArgs = @('find', '*.cs', '--limit', '30', '--root', $fixture)
     $mem = [DirSizerMeasureIO+MemoryStatus]::new()
-    $ram = if ([DirSizerMeasureIO]::GlobalMemoryStatusEx($mem)) { [Math]::Round($mem.TotalPhys / 1MB) }
+    $memoryRead = [DirSizerMeasureIO]::GlobalMemoryStatusEx($mem)
     $cpu = Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -ErrorAction SilentlyContinue
     $records.Add([pscustomobject]@{
         Case = 'environment'
         Cpu = $cpu.ProcessorNameString
-        RamMiB = $ram
+        RamMiB = if ($memoryRead) { [Math]::Round($mem.TotalPhys / 1MB) }
+        AvailableRamMiBAfterFixture = if ($memoryRead) { [Math]::Round($mem.AvailPhys / 1MB, 1) }
         Os = [Runtime.InteropServices.RuntimeInformation]::OSDescription
         Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
         Build = (Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
