@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace DirSizer.Agent;
 
-internal enum CommandKind { Help, SelfTest, Find, Map, Serve, Usage }
+internal enum CommandKind { Help, SelfTest, Find, Map, Serve, Mcp, Usage }
 
 internal sealed record UsageOptions(UsageSort Sort, int Limit);
 
@@ -23,6 +23,7 @@ internal static class CommandLine
         dirsizer-agent map [--depth N] [--under <dir>] [--limit N] [--root <dir>] [--gitignore on|off]
         dirsizer-agent usage [--sort allocated|logical] [--limit N] [--root <dir>]
         dirsizer-agent serve --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N] [--gitignore on|off]
+        dirsizer-agent mcp --root <dir> [--cache off|idle|keep] [--budget-mib N] [--idle-sec N] [--gitignore on|off]
         dirsizer-agent --help | --self-test
         """;
 
@@ -58,6 +59,9 @@ internal static class CommandLine
             case "serve":
                 kind = CommandKind.Serve;
                 break;
+            case "mcp":
+                kind = CommandKind.Mcp;
+                break;
             default:
                 return null;
         }
@@ -65,7 +69,8 @@ internal static class CommandLine
         string? root = null;
         int limit = Request.DefaultLimit;
         UsageSort sort = UsageSort.Allocated;
-        string cache = "off";
+        // A model repeats searches within seconds of each other, so an MCP server keeps its index for a while by default.
+        string cache = kind == CommandKind.Mcp ? "idle" : "off";
         bool gitignore = true;
         int? budget = null;
         int? idleSeconds = null;
@@ -103,18 +108,18 @@ internal static class CommandLine
                         return null;
                     request = request with { Depth = depth };
                     break;
-                case "--cache" when kind == CommandKind.Serve && value is ("off" or "idle" or "keep"):
+                case "--cache" when kind is CommandKind.Serve or CommandKind.Mcp && value is ("off" or "idle" or "keep"):
                     cache = value;
                     break;
                 case "--gitignore" when kind != CommandKind.Usage && value is ("on" or "off"):
                     gitignore = value == "on";
                     break;
-                case "--budget-mib" when kind == CommandKind.Serve:
+                case "--budget-mib" when kind is CommandKind.Serve or CommandKind.Mcp:
                     if (!TryReadInt(value, out int parsedBudget) || parsedBudget is < 16 or > 512)
                         return null;
                     budget = parsedBudget;
                     break;
-                case "--idle-sec" when kind == CommandKind.Serve:
+                case "--idle-sec" when kind is CommandKind.Serve or CommandKind.Mcp:
                     if (!TryReadInt(value, out int parsedIdleSeconds) || parsedIdleSeconds is < 5 or > 3600)
                         return null;
                     idleSeconds = parsedIdleSeconds;
@@ -124,7 +129,7 @@ internal static class CommandLine
             }
         }
 
-        if (kind == CommandKind.Serve)
+        if (kind is CommandKind.Serve or CommandKind.Mcp)
         {
             if (root is null || (budget.HasValue && cache == "off") || (idleSeconds.HasValue && cache != "idle"))
                 return null;

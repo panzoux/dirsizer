@@ -10,12 +10,21 @@ internal sealed class RequestJsonConverter : JsonConverter<Request>
     public override Request Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         using JsonDocument document = JsonDocument.ParseValue(ref reader);
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        return Parse(document.RootElement);
+    }
+
+    // With an operation given, the fields are only its arguments, and may be missing altogether.
+    internal static Request Parse(JsonElement? fields, string? operation = null)
+    {
+        JsonElement.ObjectEnumerator properties = default;
+        if (fields is { ValueKind: JsonValueKind.Object } present)
+            properties = present.EnumerateObject();
+        else if (fields is not null || operation is null)
             throw new JsonException("A request must be an object.");
 
-        var request = new Request("");
+        var request = new Request(operation ?? "");
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        foreach (JsonProperty property in properties)
         {
             string field = property.Name;
             if (!seen.Add(field))
@@ -24,7 +33,7 @@ internal sealed class RequestJsonConverter : JsonConverter<Request>
             JsonElement value = property.Value;
             request = field switch
             {
-                "op" => request with { Op = ReadString(value) },
+                "op" when operation is null => request with { Op = ReadString(value) },
                 "name" => request with { Name = ReadString(value) },
                 "pathFilter" => request with { PathFilter = ReadString(value) },
                 "under" => request with { Under = ReadString(value) },
@@ -32,7 +41,7 @@ internal sealed class RequestJsonConverter : JsonConverter<Request>
                 "depth" => request with { Depth = ReadInt(value) },
                 "fresh" when value.ValueKind is JsonValueKind.True or JsonValueKind.False =>
                     request with { Fresh = value.GetBoolean() },
-                _ => throw new JsonException("Unknown request field or invalid field type.")
+                _ => throw new JsonException($"Unknown field or wrong type: {field}.")
             };
         }
 
@@ -48,11 +57,11 @@ internal sealed class RequestJsonConverter : JsonConverter<Request>
                 _ => false
             });
             if (!allowed)
-                throw new JsonException("A request field is invalid for this operation.");
+                throw new JsonException($"Field not allowed here: {field}.");
         }
 
         if (!RequestValidation.TryNormalize(request, out Request normalized))
-            throw new JsonException("Invalid request value.");
+            throw new JsonException("A value is not allowed. name is required and must be a glob, under must be relative to the root, limit is 1 to 200, depth is 1 to 8.");
         return normalized;
     }
 

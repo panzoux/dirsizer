@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Fixture', 'Cli', 'Session', 'Refresh')][string]$Mode = 'Fixture',
+    [ValidateSet('Fixture', 'Cli', 'Session', 'Refresh', 'Mcp')][string]$Mode = 'Fixture',
     [string]$Exe
 )
 $ErrorActionPreference = 'Stop'
@@ -289,6 +289,74 @@ function Assert-SessionKeep([string]$Exe, [string]$Root) {
         Assert-RetentionResponse $again 'build' 6 'post-release rebuild'
     } finally { Stop-AgentSession $p; $p.Dispose() }
 }
+# The real executable as an MCP server, for the current protocol version and for clients that start with initialize.
+function Assert-Mcp([string]$Exe, [string]$Root) {
+    $tools = @{ find='find_files'; map='project_map'; status='cache_status'; release='release_cache' }
+    foreach ($modern in $true, $false) {
+        $label = if ($modern) { '2026-07-28' } else { '2025-06-18' }
+        $psi = [Diagnostics.ProcessStartInfo]::new($Exe); $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $psi.RedirectStandardOutput = $true
+        $psi.StandardInputEncoding = $psi.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+        foreach ($arg in 'mcp','--root',$Root,'--budget-mib','16') { [void]$psi.ArgumentList.Add($arg) }
+        $p = [Diagnostics.Process]::Start($psi)
+        $script:mcpId = 0
+        $send = {
+            param([string]$Method, $Params)
+            $body = if ($Params) { $Params.Clone() } else { @{} }
+            if ($modern) { $body['_meta'] = @{ 'io.modelcontextprotocol/protocolVersion'=$label; 'io.modelcontextprotocol/clientCapabilities'=@{} } }
+            $script:mcpId++
+            $p.StandardInput.WriteLine((@{ jsonrpc='2.0'; id=$script:mcpId; method=$Method; params=$body } | ConvertTo-Json -Compress -Depth 20)); $p.StandardInput.Flush()
+            $task = $p.StandardOutput.ReadLineAsync()
+            if (-not $task.Wait(10000) -or $null -eq $task.Result) { throw "No MCP reply to $Method." }
+            $reply = ConvertFrom-Json -InputObject $task.Result -AsHashtable
+            if ($reply.id -ne $script:mcpId -or $reply.jsonrpc -cne '2.0' -or -not $reply.ContainsKey('result')) { throw "Unexpected MCP reply: $($task.Result)" }
+            return $reply.result
+        }
+        $call = {
+            param([string]$Op, $Arguments)
+            $result = & $send 'tools/call' @{ name=$tools[$Op]; arguments=$Arguments }
+            if ($result.isError -or $result.content.Count -ne 1) { throw "Tool failed: $(ConvertTo-Json $result -Compress -Depth 20)" }
+            $value = ConvertFrom-Json -InputObject $result.content[0].text -AsHashtable
+            if ($value.reason -ceq 'pressure') { throw "BLOCKED_PRESSURE: MCP $Op returned pressure." }
+            return $value
+        }
+        try {
+            if ($modern) { if ((& $send 'server/discover').supportedVersions -cnotcontains $label) { throw 'discover does not list the version.' } }
+            else {
+                if ((& $send 'initialize' @{ protocolVersion=$label; capabilities=@{}; clientInfo=@{ name='test'; version='1' } }).protocolVersion -cne $label) { throw 'initialize chose another version.' }
+                $p.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+            }
+            if ((& $send 'tools/list').tools.Count -ne 4) { throw 'Four tools were expected.' }
+            foreach ($case in $spec.cases) {
+                $arguments = @{}; foreach ($entry in $case.request.GetEnumerator()) { if ($entry.Key -ne 'op') { $arguments[$entry.Key] = $entry.Value } }
+                $actual = & $call $case.request.op $arguments
+                foreach ($key in 'code','items','matched','truncated','skipped','excluded','notice') {
+                    if ((ConvertTo-Canonical $actual[$key]) -cne (ConvertTo-Canonical $case.expected[$key])) { throw "MCP result '$key' differs from the fixture." }
+                }
+            }
+            $added = Join-Path $Root 'mcp-new.cs'
+            try {
+                [IO.File]::WriteAllText($added, 'x')
+                $found = & $call 'find' @{ name='mcp-*.cs' }
+                if ($found.source -cne 'update' -or $found.matched -ne 1 -or -not $found.upToDate) { throw 'MCP search did not follow an addition.' }
+            } finally { [IO.File]::Delete($added) }
+            $status = & $call 'status' @{}
+            $worker = [Diagnostics.Process]::GetProcessById([int]$status.workerPid)
+            try {
+                $null = $worker.Handle
+                [void](& $call 'release' @{})
+                if (-not $worker.WaitForExit(3000)) { throw 'release_cache left the worker running.' }
+            } finally { $worker.Dispose() }
+            $p.StandardInput.Close()
+            if (-not $p.WaitForExit(4000) -or $p.ExitCode -ne 0) { throw 'The MCP server did not exit at EOF.' }
+        } finally { Stop-AgentSession $p; $p.Dispose() }
+        Write-Output "PASS: MCP $label, $($spec.cases.Count) fixture cases, update, release and EOF"
+    }
+    foreach ($bad in @(@('mcp'), 2), @(@('mcp','--root',(Join-Path $Root 'missing')), 1)) {
+        $run = Invoke-Agent $Exe $bad[0]
+        if ($run.ExitCode -ne $bad[1] -or $run.Bytes.Length -ne 0) { throw 'A failed MCP start must leave stdout empty.' }
+    }
+}
 # Random changes on a real NTFS tree. After each round the kept index must equal a separate one-shot scan.
 function Assert-SessionRefresh([string]$Exe, [int]$Seconds = 35) {
     $base = Join-Path $artifactRoot ('dirsizer-agent-refresh-' + [guid]::NewGuid().ToString('N'))
@@ -509,6 +577,7 @@ try {
     if ($Mode -eq 'Fixture') { $fixtureSummary | ConvertTo-Json -Compress; exit 0 }
     if (-not $Exe) { throw '-Exe is required for Cli or Session mode.' }
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    if ($Mode -eq 'Mcp') { Assert-Mcp $Exe $fixture; exit 0 }
     if ($Mode -eq 'Refresh') { Assert-SessionRefresh $Exe; exit 0 }
     if ($Mode -eq 'Session') {
         Assert-SessionOff $Exe $fixture

@@ -15,6 +15,9 @@ internal static class Program
         if (command is null)
         {
             Console.Error.WriteLine("Invalid arguments. Run dirsizer-agent --help for usage.");
+            // Only protocol messages may appear on the standard output of an MCP server.
+            if (args.Length > 0 && args[0] == "mcp")
+                return 2;
             if (args.Length > 0 && args[0] == "usage")
                 return WriteResponse(UsageResponse.FromResult(UsageResult.Failure(UsageSort.Allocated, 2, "invalid_request")));
             return WriteResponse(Response.Failure(2, "invalid_request"));
@@ -35,6 +38,7 @@ internal static class Program
                     CacheSelfTests.Run();
                     IndexedTreeSelfTests.Run();
                     SessionSelfTests.Run();
+                    McpSelfTests.Run();
                     UsageProbeSelfTests.Run();
                     UsageAggregateSelfTests.Run();
                     UsageContractSelfTests.Run();
@@ -52,6 +56,7 @@ internal static class Program
             case CommandKind.Usage:
                 return WriteResponse(UsageResponse.FromResult(RunUsage(command.Root, command.Usage!)));
             case CommandKind.Serve:
+            case CommandKind.Mcp:
                 return await RunServeAsync(command).ConfigureAwait(false);
             default:
                 Console.Error.WriteLine("Invalid command.");
@@ -61,6 +66,8 @@ internal static class Program
 
     private static async Task<int> RunServeAsync(CliCommand command)
     {
+        bool mcp = command.Kind == CommandKind.Mcp;
+        int Fail(Response failure) => mcp ? failure.Code : WriteResponse(failure);
         RootPath root;
         string? error;
         try
@@ -70,20 +77,20 @@ internal static class Program
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Root validation failed. {ex.Message}");
-            return WriteResponse(Response.Failure(1, "worker_error"));
+            return Fail(Response.Failure(1, "worker_error"));
         }
         if (error is not null)
         {
             Response failure = Response.Failure(error == "invalid_request" ? 2 : 1, error);
             WriteQueryDiagnostic(failure.Reason, failure.Skipped);
-            return WriteResponse(failure);
+            return Fail(failure);
         }
 
         string? executable = Environment.ProcessPath;
         if (executable is null || string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
         {
             Console.Error.WriteLine("Serve mode requires the agent executable or application host.");
-            return WriteResponse(Response.Failure(1, "worker_error"));
+            return Fail(Response.Failure(1, "worker_error"));
         }
 
         try
@@ -93,7 +100,10 @@ internal static class Program
             var session = new AgentSession(command.Cache, command.BudgetMiB * 1024L * 1024,
                 TimeSpan.FromSeconds(command.IdleSeconds), TimeProvider.System, AvailableMemory.ReadBytes,
                 () => ProcessWorker.Start(executable, root.Display, command.Gitignore));
-            return await SessionProtocol.RunAsync(input, output, session).ConfigureAwait(false);
+            Task<int> run = mcp
+                ? SessionProtocol.RunAsync(input, output, session, new McpProtocol(session, root.Display).Handle)
+                : SessionProtocol.RunAsync(input, output, session);
+            return await run.ConfigureAwait(false);
         }
         catch (Exception ex)
         {

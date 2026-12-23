@@ -18,14 +18,23 @@ internal sealed partial class SessionJsonContext : JsonSerializerContext
 {
 }
 
+internal readonly record struct InputLine(ReadOnlyMemory<byte> Bytes, bool TooLong);
+
+// Json is null when the line must not be answered. Searched starts the idle timer once the reply is written.
+internal readonly record struct LineReply(byte[]? Json, bool Searched = false);
+
 internal static class SessionProtocol
 {
     internal const int MaxInputBytes = 64 * 1024;
     internal static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly byte[] Newline = [(byte)'\n'];
 
+    internal static Task<int> RunAsync(Stream input, Stream output, AgentSession session,
+        CancellationToken stop = default) => RunAsync(input, output, session, line => Handle(session, line), stop);
+
+    // Answers one line at a time, and releases the index on time while waiting for the next.
     internal static async Task<int> RunAsync(Stream input, Stream output, AgentSession session,
-        CancellationToken stop = default)
+        Func<InputLine, LineReply> handle, CancellationToken stop = default)
     {
         using (session)
         {
@@ -54,15 +63,10 @@ internal static class SessionProtocol
 
                 // Process any deadline reached while waiting before accepting another operation.
                 session.CheckWaiting();
-                Request? request = ReadRequest(line.Value);
-                Response response = request is null
-                    ? Response.Failure(2, "invalid_request")
-                    : session.Execute(request);
-                byte[] json = response is SessionStatusResponse status
-                    ? JsonSerializer.SerializeToUtf8Bytes(status, SessionJsonContext.Default.SessionStatusResponse)
-                    : JsonSerializer.SerializeToUtf8Bytes(ResponseLimit.Apply(response), AgentJsonContext.Default.Response);
-                await WriteLineAsync(output, json, stop).ConfigureAwait(false);
-                if (request?.Op is "find" or "map")
+                LineReply reply = handle(line.Value);
+                if (reply.Json is not null)
+                    await WriteLineAsync(output, reply.Json, stop).ConfigureAwait(false);
+                if (reply.Searched)
                     session.SearchResponseWritten();
             }
         }
@@ -73,6 +77,18 @@ internal static class SessionProtocol
         await output.WriteAsync(json, stop).ConfigureAwait(false);
         await output.WriteAsync(Newline.AsMemory(), stop).ConfigureAwait(false);
         await output.FlushAsync(stop).ConfigureAwait(false);
+    }
+
+    private static LineReply Handle(AgentSession session, InputLine line)
+    {
+        Request? request = ReadRequest(line);
+        Response response = request is null
+            ? Response.Failure(2, "invalid_request")
+            : session.Execute(request);
+        byte[] json = response is SessionStatusResponse status
+            ? JsonSerializer.SerializeToUtf8Bytes(status, SessionJsonContext.Default.SessionStatusResponse)
+            : JsonSerializer.SerializeToUtf8Bytes(ResponseLimit.Apply(response), AgentJsonContext.Default.Response);
+        return new LineReply(json, Searched: request?.Op is "find" or "map");
     }
 
     private static Request? ReadRequest(InputLine line)
@@ -89,8 +105,6 @@ internal static class SessionProtocol
             return null;
         }
     }
-
-    private readonly record struct InputLine(ReadOnlyMemory<byte> Bytes, bool TooLong);
 
     private sealed class RequestLines(Stream input)
     {

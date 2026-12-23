@@ -227,6 +227,18 @@ On local NTFS drives each request first checks the USN change journal, without a
 
 If available physical memory falls below 512 MiB or cannot be measured, `serve` releases the index and uses scans until memory recovers (`"reason":"pressure"` when applicable). A request already running can finish before release. If the index exceeds its budget (64 MiB by default), the query continues as a scan (`"reason":"budget"`). A later `release` or `fresh` request lets the session try building the index again. [Agent design](docs/design_agent.md)
 
+### MCP server for AI clients
+
+`mcp` offers the same searches to AI clients through the Model Context Protocol over stdio. The tools are `find_files`, `project_map`, `cache_status` and `release_cache`. All are read-only and return the same JSON as `serve`. To register it in Claude Code for every project:
+
+```powershell
+claude mcp add --scope user dirsizer -- C:\Tools\dirsizer-agent.exe mcp --root .
+```
+
+Other clients take the same command and arguments in their own settings. `--root .` is the directory in which the client starts the server; if that is not the project, give an absolute path. The server takes the options of `serve`, but `--cache` defaults to `idle`: the index is released 60 seconds after the last search. Register a copy outside `artifacts`, because Windows locks the file while a client is using it.
+
+The server supports protocol version 2026-07-28, and 2025-11-25, 2025-06-18 and 2024-11-05 for clients that start with `initialize`.
+
 ### Cache benchmark
 
 On an Intel Core i5-7300U with 8,082 MiB RAM and Windows 10.0.19045 x64, a Release Native AOT build ran `find '*.cs'` with a limit of 30 against 100,000 one-byte files (10% `.cs`). The OS file cache was warm. The first request was recorded separately, followed by 30 timed repetitions per case. Times measure from sending the request to reading the response.

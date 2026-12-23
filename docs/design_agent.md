@@ -18,7 +18,7 @@ OS のページファイル設定には触れない。ページアウトの時�
 ## 実装境界
 
 - 新設する `src/DirSizer.Agent` は net8.0-windows / win-x64、AssemblyName は dirsizer-agent。既存 DirSizer.csproj の AOT 設定、asInvoker manifest、標準の workstation GC を使う。Core と Fs.Core のみ参照。LINQ 禁止、JSON は System.Text.Json のソース生成。既存 exe の引数、集計、配布は変更しない。
-- `CLI → Request → QueryEngine ← IEntrySource`。単発はプロセス内で実行。serve は軽量の親が同じ exe の内部 worker を起動し、リダイレクトした標準入出力で同じ DTO を渡す。MCP は後段で親に接続する別の入口。v1 の serve は独自 NDJSON で MCP ではない。
+- `CLI → Request → QueryEngine ← IEntrySource`。単発はプロセス内で実行。serve は軽量の親が同じ exe の内部 worker を起動し、リダイレクトした標準入出力で同じ DTO を渡す。MCP は同じ親に接続する別の入口（mcp）で、serve は独自 NDJSON。
 - Fs.Core に InternalsVisibleTo("dirsizer-agent") を追加。RootPath.Normalize、FindFirst の factory、IDirectoryEnumerator.Read、IEntrySink を利用。既存 Walker は容量上位用で、0バイトが落ち、除外前に子が登録されるため変更せず別の sink を作る。列挙時の span はコールバック中だけ有効。単一スレッドの反復 DFS、深さ上限256、超過は partial。ファイル全件のリストを作らず、未訪問ディレクトリと選抜結果のみ保持する。幅の広い木のピークも測る。
 - `Entry(relativePath, isDirectory, long bytes)` を同期的に消費。ルート自身は流さない。空ディレクトリ、0バイト、同一実体の別名も各パス1件。通常走査と索引再生で同一の選別器を通す。索引は走査順の Entry 配列で十分。照合は線形、上位 K は最大ヒープ、最後に整列。速度目標を満たせない場合のみ追加索引を検討。
 - 既存 DirSizer.Index は全ボリュームの MFT、USN、容量差分用。ファイル単位の変更履歴や一般ユーザー向けキャッシュと混用しない。現行 IEntrySink に更新時刻はない。recent のために全ファイルを追加 stat しない。
@@ -81,8 +81,20 @@ source は scan / build / hit / update / none。update は変更のあったデ�
 
 M1 後に [usage の設計](design_usage.md) を独立して実装する。find/map の bytes は従来どおり論理長。追加のファイルハンドル取得は usage の単発実行に限定する。
 
+## MCP
+
+`dirsizer-agent mcp --root <dir>` は stdio の MCP サーバー。セッション、worker、索引、入力の上限は serve と同じ。オプションも同じだが、cache の既定だけ idle。AI は数秒間隔で検索を繰り返すため、単発の走査より索引の保持が有利。クライアントへの登録は利用者が行う。
+
+- ツールは find_files / project_map / cache_status / release_cache。引数は serve の find / map / status / release から op を除いたもの、結果は同じ JSON を text で1個返す。同じ内容を structuredContent で重ねて返さない。日本語のファイル名はエスケープしない。書込み、削除、任意コマンド実行は公開しない。
+- 版は 2026-07-28。要求ごとの _meta の protocolVersion と clientCapabilities を必須とし、server/discover に応答する。未対応の版は -32022。
+- initialize で始まるクライアントには 2025-11-25 / 2025-06-18 / 2024-11-05 で応じる。一括要求（batch）への対応が必須の 2025-03-26 は対象外で、2024-11-05 を提示する。
+- 引数の誤りと code 1 / 2 は isError=true のツール結果とし、AI が修正できるようにする。code 3（部分結果）は isError=false。未知のツール、形式の誤りは JSON-RPC エラー。
+- 要求は1件ずつ処理する。notifications/cancelled は処理後に読むことになるので無視する。進捗通知はない。
+- 標準出力には MCP のメッセージだけを書く。起動失敗は標準エラーと終了値で示す。
+- 公式 SDK は使わず、System.Text.Json だけで実装する。必要なのは4種類の要求だけで、AOT と起動時間への影響を避けられる。
+
 ## 後続判断
 
-MVP は単発 find/map。第2段階で serve と保持制御、第3段階で MCP stdio の find_files / project_map / cache_status / release_cache に同じ引数と結果を写す。AI が自動利用するにはクライアントへの登録が別途必要。書込み、削除、任意コマンド実行は公開しない。
+MVP は単発 find/map。第2段階で serve と保持制御、第3段階で下記の MCP。書込み、削除、任意コマンド実行は公開しない。
 
 ディスク再利用は、idle 後の再走査が実測で支配的な場合に限って試作。OS のスワップとは別に、ユーザー別・ルート別の読み取り専用スナップショットを小分けに読み、完全性、世代、期限、削除手段を設計する。鮮度を保証できない場合は明示指定のみ。全文検索、read_batch、recent、USN 差分は独立した拡張。パス再検証、読取上限、内容を返す権限、差分欠落時の復旧を各仕様で決めるまで v1 に含めない。
